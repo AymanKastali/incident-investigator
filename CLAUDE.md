@@ -26,6 +26,11 @@ This overrides any skill or global rule that commits during development or revie
 4. Run `/clean-code:review <pr> --fix`, rerun the tests and checks, then commit all its fixes
    as a single clean-code commit and push. No findings means no commit.
 5. Wait for CI to pass, report the PR link and stop. Never merge until told to.
+6. After the merge, switch to `main`, pull, and delete the branch locally and on the remote.
+   Between tasks, `main` is the only branch.
+
+**Rebase, never merge.** Bring a branch up to date with `git rebase origin/main`, and when told to
+merge a PR use `gh pr merge --rebase`. No merge commits.
 
 If a task turns out too big or too small for one PR, propose a new split before starting it.
 
