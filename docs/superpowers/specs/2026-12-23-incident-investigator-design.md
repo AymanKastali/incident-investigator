@@ -84,7 +84,7 @@ Starting limits, to adjust after measuring: 5 minutes and 100,000 tokens per inv
 | Data | PostgreSQL, psycopg, SQLAlchemy, Alembic |
 | Monitoring | Prometheus, Alertmanager, Loki, Grafana |
 | Agent tracing | OpenTelemetry, with Langfuse optional |
-| Quality | uv, Ruff, ty, pytest, Testcontainers, GitHub Actions |
+| Quality | uv, Ruff, ty, pytest, Testcontainers |
 | Running it | Docker Compose, including Ollama with GPU access |
 
 ## Build order
