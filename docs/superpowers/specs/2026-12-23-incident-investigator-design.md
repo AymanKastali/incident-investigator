@@ -1,0 +1,238 @@
+# Incident Investigator: design
+
+Status: draft, awaiting approval
+Date: 2026-12-23
+
+Items marked **(my call)** were chosen by the author of this document, not by the project owner. They are open to change.
+
+## 1. Intent
+
+Incident Investigator receives an alert, investigates the live system with several AI agents in parallel, and gives the on-call engineer a likely cause backed by evidence. If an agent fails or invents something, it says so instead of guessing.
+
+**Why it exists.** It is a portfolio project, shown on GitHub and in a CV. It must be built to production standards and follow best practice for AI agent systems. It must not be a toy.
+
+**Who it serves.** The engineer on duty, in the first minutes of an outage. In practice, also the interviewer or engineer who clones the repo and wants to see it work.
+
+**What makes it different.** It is honest under failure: every claim links to evidence, and every gap is reported.
+
+## 2. Goals, non-goals and anti-goals
+
+**Goals**
+
+- Investigate a real running system, started by a real alert.
+- Show a planner, parallel workers and a judge working together in LangGraph.
+- Show what happens when a worker times out, stays down, or invents evidence.
+- Measure accuracy on known incidents, including misleading ones.
+- Start with one documented command on a laptop with Docker.
+
+**Non-goals**
+
+- Fixing anything automatically. A human decides.
+- Replacing monitoring tools. It starts from their alerts.
+- Supporting many vendors. There is one logs source and one metrics source.
+- A chat interface or custom dashboard.
+- Multiple tenants, user accounts or high availability.
+
+**Anti-goals: these make it a failure even if it runs**
+
+- It states a wrong cause with high confidence.
+- It hides that a source could not be checked.
+- The README claims production use, or results that were not measured.
+- The demo works only on the author's machine.
+
+## 3. Terms
+
+| Term | Meaning |
+|---|---|
+| **Alert** | The message from the monitoring tool that starts everything |
+| **Investigation** | One run, from alert to report |
+| **Hypothesis** | A possible cause that can be checked |
+| **Task** | One question given to one worker |
+| **Evidence** | Raw data returned by a source, stored unchanged with an ID |
+| **Finding** | A worker's claim, citing evidence |
+| **Gap** | Something that could not be checked, and why |
+| **Report** | The final answer: cause, confidence, evidence and gaps |
+
+## 4. What the user sees
+
+1. A fault is started in the demo payment system, for example "the payment provider goes down".
+2. Failures rise, the monitoring tool raises an alert, and it calls the investigator.
+3. A few minutes later a report is ready:
+
+> **Likely cause:** payment provider outage, started 19:50.
+> **Confidence:** medium
+> **Evidence:** 412 "provider did not respond" errors from 19:50 [E3]; error rate rose from 0.4% to 12% at 19:50 [E7]
+> **Ruled out:** the 19:30 deploy, because payments succeeded for 20 minutes after it [E5]
+> **Could not check:** the provider's status page (timed out after 3 attempts)
+> **Suggested next step:** check the provider's status page before switching provider
+
+A report has one of two outcomes: **likely cause found** or **inconclusive**. An inconclusive report still lists the evidence, the gaps and what a human should check next.
+
+## 5. The two systems
+
+The repo holds two separate things. The investigator must not depend on the demo system's code.
+
+### 5.1 Demo payment system
+
+This is the patient. It runs in Docker Compose:
+
+- a checkout service and a payments service, with a PostgreSQL database
+- a fake payment provider with its own status page
+- a traffic generator, so there is always activity to measure
+- a deploy history, readable over HTTP
+- Prometheus for metrics, Alertmanager for alerts and Loki for logs **(my call: widely used, open source and free to run locally)**
+
+It can be broken on purpose, by command. The first live faults **(my call)**:
+
+1. The payment provider is down.
+2. A deploy cuts the database connection pool.
+3. The database becomes slow.
+4. A harmless deploy happens just before a provider outage. This is the misleading case.
+5. The payments service runs out of memory and keeps restarting.
+
+### 5.2 Investigator
+
+A Python service with two entry points that use the same core:
+
+- **Webhook:** receives alerts from Alertmanager. It checks a shared token, stores the alert, answers immediately and investigates in the background. One outage gets one investigation (see below).
+- **Command line:** investigates an alert file, shows a report, or replays a recorded incident.
+
+**What counts as one outage (my call).** Alertmanager groups related alerts for the demo system, and each group gets one investigation. Alerts that join the group later are recorded with it but do not restart it. Repeats are ignored until the group is resolved. If it fires again after that, a new investigation starts.
+
+**Without an API key (my call).** Replaying a recorded incident uses saved model responses as well as saved source data, so a visitor can see a full run, including a failed worker, for free. Replay can also call a real model, which the evaluation does. Live investigations always need a key.
+
+Reports are stored, and can be read through the command line and an HTTP endpoint. Slack delivery is optional and comes in the last stage **(my call)**.
+
+## 6. The agent pipeline
+
+```
+alert -> planner -> workers (parallel) -> citation check -> synthesizer -> citation check -> judge -> report
+                      ^  ^                      |               ^                |             |
+                      |  +-- rejected task -----+               +- bad draft ----+             |
+                      +------------------ tasks to repeat or add ------------------------------+
+```
+
+| Step | Input | Output | Uses an LLM |
+|---|---|---|---|
+| **Planner** | Alert, list of available workers | Hypotheses, and tasks for the workers | Yes |
+| **Workers** | One task each | Findings with citations, or a gap | Yes, with read-only tools |
+| **Citation check** | Findings, then the draft report | Accepted items and citation errors | No, plain code |
+| **Synthesizer** | Accepted findings and gaps | Draft report | Yes |
+| **Judge** | Draft report, cited evidence | Accept, tasks to repeat or add, or inconclusive | Yes |
+
+**The citation check runs twice (my call).** After the workers, it catches a worker's invention and repeats only that task, once. A second rejection becomes a gap. After the synthesizer, it catches errors added while writing, and repeats only the synthesizer, once.
+
+**The judge can ask for new tasks (my call),** not only repeats. Otherwise a cause the planner missed could never be found. New tasks count towards the same limit on rounds and cost.
+
+**Workers:** logs, metrics, deploys and provider status. A runbook worker is out of the first release **(my call: it adds document search without adding to the failure story)**.
+
+**Structured output.** Every LLM step returns data checked against a schema. Output that fails the check is retried, and then treated as a failure of that step.
+
+**Narrow tools.** Workers do not write raw database, log or metric queries. They call a few typed functions such as "search logs for this service, text and time window". This limits what a misled agent can do. It also lets the same functions run against recorded data.
+
+**Evidence is stored by code, not by the LLM.** When a tool returns data, the code saves it and assigns the ID. A citation is an evidence ID plus an exact quote. The citation check confirms that the ID exists and that the quote appears in it, so invented evidence is caught without trusting a model.
+
+**Root cause format.** The report names a cause category from a fixed list and the affected component, plus a plain explanation. The fixed fields make accuracy measurable.
+
+**Confidence is limited by rules (my call).** The LLM proposes high, medium or low. Code then lowers it: a gap in a required source caps it at medium. Required sources come from a fixed table that maps each cause category to the sources needed to confirm it, so a model error cannot bypass the rule. If no citation supports the cause, the outcome is inconclusive.
+
+## 7. Behaviour under failure
+
+This is the centre of the project.
+
+| Failure | Behaviour |
+|---|---|
+| A source times out once | Retry with backoff; the report is unaffected |
+| A source stays down | The worker returns a gap; the others continue; confidence may be capped |
+| A worker invents evidence | The citation check rejects it; only that task runs again, with the reason; a second rejection becomes a gap |
+| The synthesizer invents or misquotes evidence | The citation check rejects the draft; only the synthesizer runs again |
+| Evidence is real but does not support the claim | The judge asks for more work or marks the report inconclusive |
+| The judge keeps rejecting | Stop after 2 extra rounds and report inconclusive |
+| Most sources are down | Inconclusive, with what a human should check |
+| The planner fails | Use a default plan: every worker runs its standard check |
+| The synthesizer or judge LLM fails | Report inconclusive, with verified findings and gaps listed |
+| The LLM provider is down | Same as above; the report says the analysis could not run |
+| The budget runs out | Stop, and report what is known, marked as cut short |
+| The process crashes | On restart, unfinished investigations resume from the last saved step |
+
+**One LangGraph constraint shapes this.** Parallel branches run in a transactional step: if any branch raises, none of that step's updates are applied. A worker must therefore never let an expected failure escape. After retries it returns a gap as ordinary data. Node timeouts work only on async nodes, so workers are async.
+Sources: [parallel execution](https://docs.langchain.com/oss/python/langgraph/graph-api-control-flow), [fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance).
+
+**Crash recovery** uses LangGraph checkpoints in PostgreSQL with `sync` durability, which saves each step before the next begins. Resumed steps can run twice, so saving evidence and sending reports must be safe to repeat.
+Source: [checkpointers](https://docs.langchain.com/oss/python/langgraph/checkpointers).
+
+**Injecting worker failures.** A user can ask for a worker to time out, stay down or invent evidence, from the command line. Injection sits at the edge, around the source or model, so the real recovery code runs. It is off by default and cannot be switched on through the webhook.
+
+## 8. Safety
+
+- **Read-only.** The investigator has no tool that changes anything.
+- **Untrusted text.** Logs, alerts and status pages may contain instructions aimed at the AI. They are passed as marked data, never as instructions. The narrow tools and the citation check limit the damage if that fails. At least one test incident contains such an attack.
+- **Secrets.** Known patterns such as keys, tokens, card numbers and email addresses are removed before evidence is stored or sent to a model. Pattern matching will miss some cases, and the README must say so.
+- **Configuration.** Credentials come from environment variables and are never committed.
+
+## 9. Limits
+
+Starting values **(my call)**, all configurable, to be adjusted after measurement:
+
+| Limit | Value |
+|---|---|
+| Total time per investigation | 5 minutes |
+| Attempts per source call | 3 |
+| Extra rounds requested by the judge | 2 |
+| Cost per investigation | 0.50 USD |
+| Investigations at once | 3 |
+
+## 10. Measuring quality
+
+**Recorded incidents.** Data from live faults is exported and saved with the known correct cause. The target is about 20 incidents, including variations, misleading clues, missing sources and one prompt attack.
+
+Each recorded incident also stores the failures to inject and the expected outcome: the correct cause and the highest acceptable confidence, or inconclusive. These labels are written before the system is run on that incident, and they decide whether an inconclusive result was justified.
+
+**What is measured**
+
+- correct cause rate
+- **confidently wrong rate**: a wrong cause with high confidence. This matters most.
+- inconclusive rate, split into justified and unjustified
+- cost and duration
+
+**Comparison.** The same incidents, with the same injected failures, run three ways **(my call)**:
+
+- **Full system.**
+- **Without verification:** no citation check, judge or confidence rules. The first draft is the answer.
+- **Without recovery:** no retries, and a failed worker ends the investigation, which counts as no answer.
+
+Each runs 3 times, because LLM output varies. Results go in the README with the model name and date, including poor ones.
+
+**When it runs.** Normal tests use fake LLM responses, so they are free and need no key. They run on every pull request. The measured evaluation calls a real model and costs money, so it is started by hand, and must be run when a prompt or model changes.
+
+## 11. Engineering standards
+
+- Python with type checking, linting and formatting, managed with `uv`
+- Tests for every row of the failure table in section 7
+- An automated end-to-end test: start the demo system, break it, receive a report
+- GitHub Actions on every pull request
+- Traces through OpenTelemetry showing each step, its duration, tokens and cost **(my call: vendor neutral)**
+- Prompts kept in version control, and reviewed like code
+- Short decision records for the choices an interviewer would ask about
+- A README with a diagram, a recording of a failed run recovering, measured results and known limits
+
+## 12. Build order
+
+Each stage works on its own and gets its own plan and pull requests.
+
+1. **One incident, end to end.** Demo system, the provider outage, a real alert, the full pipeline and a stored report. Includes the citation check, time and cost limits, and basic tracing.
+2. **Failure handling.** Every row of section 7, failure injection and crash recovery.
+3. **Measurement.** Recording and replay, the remaining faults, about 20 incidents and the comparison.
+4. **Presentation.** README, recording, decision records and optional Slack delivery.
+
+## 13. Open decision
+
+**Which LLM provider and model to use by default.** The code should depend on LangChain's common chat model interface, so the choice stays in configuration. It affects cost, results and what a visitor needs to run a live investigation.
+
+## 14. Left to the builder
+
+- Folder and module structure
+- Web framework, database access library and trace viewer
+- Exact prompts, schemas and list of cause categories
+- Languages and internals of the demo services, as long as they stay small
+- Alert thresholds and traffic levels
