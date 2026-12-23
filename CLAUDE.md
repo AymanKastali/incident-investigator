@@ -11,8 +11,15 @@ standards. **Never confidently wrong, never silent about a gap** is the top prio
   without updating its record.
 - Tasks and status: `docs/PROGRESS.md`.
 
-There is no code yet. When the first code lands, replace this line with a Commands section
-listing only commands that have been run.
+## Commands
+
+- `make install`: dependencies from the lockfile, and the git hooks
+- `make format`: format and fix lint findings
+- `make check`: lockfile, format, lint, Compose file, types and tests. Hooks and CI call it
+- `make build`: the investigator image
+- `make up`: start the services, download the model if missing, check it runs on the GPU
+- `make down`: stop the services and keep their data
+- `make logs`: follow the service logs
 
 ## Task workflow (required, every task)
 
@@ -68,3 +75,6 @@ If a task turns out too big or too small for one PR, propose a new split before 
 - Set Ollama's context size explicitly (8,192); it defaults to 4k on this hardware.
 - Malformed tool calls from Qwen are an expected failure: retry, then return a gap.
 - Injected worker failures are triggered from the command line only, never through the webhook.
+- Ollama falls back to the CPU silently and still reports healthy; `make up` fails when it does.
+  To test the host, call `cuInit` from `libcuda.so.1`: it must return 0, and `nvidia-smi` working
+  proves nothing. If it does not return 0, reboot.

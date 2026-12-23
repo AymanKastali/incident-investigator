@@ -5,7 +5,7 @@ One line = one task = one PR, in build order. Details live in the
 
 ## Stage 1: one incident, end to end
 
-- [ ] 1. Foundation: uv project, Ruff, ty, pytest, git hooks, GitHub Actions, production Dockerfile, Compose with PostgreSQL and Ollama on the GPU, model downloaded once into a volume
+- [x] 1. Foundation: uv project, Ruff, ty, pytest, git hooks, GitHub Actions, production Dockerfile, Compose with PostgreSQL and Ollama on the GPU, model downloaded once into a volume
 - [ ] 2. Demo payment system: checkout and payments services, database, fake provider with a status page, traffic generator, deploy history, a command that breaks the provider
 - [ ] 3. Monitoring: Prometheus, Loki, Grafana and Alertmanager in Compose; a provider outage fires a real alert
 - [ ] 4. Evidence and source tools: evidence storage with IDs and migrations, secret removal, read-only MCP server for logs, metrics, deploys and provider status
