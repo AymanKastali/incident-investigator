@@ -11,8 +11,15 @@ standards. **Never confidently wrong, never silent about a gap** is the top prio
   without updating its record.
 - Tasks and status: `docs/PROGRESS.md`.
 
-There is no code yet. When the first code lands, replace this line with a Commands section
-listing only commands that have been run.
+## Commands
+
+- `make install`: dependencies from the lockfile, and the git hooks
+- `make format`: format and fix lint findings
+- `make check`: lockfile, format, lint, Compose file, types and tests. The pre-push hook calls it
+- `make build`: the investigator image
+- `make up`: start the services, download the model if missing, check it runs on the GPU
+- `make down`: stop the services and keep their data
+- `make logs`: follow the service logs
 
 ## Task workflow (required, every task)
 
@@ -21,11 +28,16 @@ This overrides any skill or global rule that commits during development or revie
 1. Take the next unchecked task in `docs/PROGRESS.md`. One task is one PR, on a fresh branch
    from an up-to-date `main`.
 2. **Make no commits until the whole task is developed** and its tests and checks pass.
-3. Tick the task in `docs/PROGRESS.md`, commit the work as one or more logical commits, push,
-   and open the PR.
+3. Tick the task in `docs/PROGRESS.md`, report that the work is ready, and **wait for my approval**.
+   Only then commit it as one or more logical commits, push, and open the PR.
 4. Run `/clean-code:review <pr> --fix`, rerun the tests and checks, then commit all its fixes
    as a single clean-code commit and push. No findings means no commit.
-5. Wait for CI to pass, report the PR link and stop. Never merge until told to.
+5. Report the PR link and stop. There is no CI, so the local checks are the only gate. Never merge until told to.
+6. After the merge, switch to `main`, pull, and delete the branch locally and on the remote.
+   Between tasks, `main` is the only branch.
+
+**Rebase, never merge.** Bring a branch up to date with `git rebase origin/main`, and when told to
+merge a PR use `gh pr merge --rebase`. No merge commits.
 
 If a task turns out too big or too small for one PR, propose a new split before starting it.
 
@@ -63,3 +75,6 @@ If a task turns out too big or too small for one PR, propose a new split before 
 - Set Ollama's context size explicitly (8,192); it defaults to 4k on this hardware.
 - Malformed tool calls from Qwen are an expected failure: retry, then return a gap.
 - Injected worker failures are triggered from the command line only, never through the webhook.
+- Ollama falls back to the CPU silently and still reports healthy; `make up` fails when it does.
+  To test the host, call `cuInit` from `libcuda.so.1`: it must return 0, and `nvidia-smi` working
+  proves nothing. If it does not return 0, reboot.
