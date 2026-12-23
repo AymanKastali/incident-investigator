@@ -14,11 +14,13 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM python-base
 WORKDIR /app
-RUN groupadd --gid 10001 investigator \
-    && useradd --uid 10001 --gid investigator --no-create-home --shell /usr/sbin/nologin investigator
+ARG INVESTIGATOR_UID=10001
+ARG INVESTIGATOR_GID=10001
+RUN groupadd --gid "$INVESTIGATOR_GID" investigator \
+    && useradd --uid "$INVESTIGATOR_UID" --gid investigator --no-create-home --shell /usr/sbin/nologin investigator
 # Owned by root, so the running process cannot change its own code.
 COPY --from=builder /app/.venv ./.venv
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
-USER 10001:10001
+USER ${INVESTIGATOR_UID}:${INVESTIGATOR_GID}
 ENTRYPOINT ["incident-investigator"]
