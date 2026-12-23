@@ -1,9 +1,9 @@
 # Incident Investigator: design
 
-Status: draft, awaiting approval
+Status: approved on 2026-12-23
 Date: 2026-12-23
 
-Items marked **(my call)** were chosen by the author of this document, not by the project owner. They are open to change.
+Items marked **(my call)** were chosen by the author of this document, and approved by the project owner with the rest of it. They are the first things to revisit if something does not work.
 
 ## 1. Intent
 
@@ -80,7 +80,7 @@ This is the patient. It runs in Docker Compose:
 - a fake payment provider with its own status page
 - a traffic generator, so there is always activity to measure
 - a deploy history, readable over HTTP
-- Prometheus for metrics, Alertmanager for alerts and Loki for logs **(my call: widely used, open source and free to run locally)**
+- Prometheus for metrics, Alertmanager for alerts, Loki for logs and Grafana to view them **(my call: widely used, open source and free to run locally)**
 
 It can be broken on purpose, by command. The first live faults **(my call)**:
 
@@ -128,9 +128,11 @@ alert -> planner -> workers (parallel) -> citation check -> synthesizer -> citat
 
 **Structured output.** Every LLM step returns data checked against a schema. Output that fails the check is retried, and then treated as a failure of that step.
 
-**Narrow tools.** Workers do not write raw database, log or metric queries. They call a few typed functions such as "search logs for this service, text and time window". This limits what a misled agent can do. It also lets the same functions run against recorded data.
+**Fixed queries first.** Each worker starts with a small set of standard queries for the alert, run by code. The LLM then asks for more only if it needs to. A similar project, [OpsPilot](https://github.com/seppam/opspilot), used 3.4 times more tokens without this step, for about the same accuracy.
 
-**Evidence is stored by code, not by the LLM.** When a tool returns data, the code saves it and assigns the ID. A citation is an evidence ID plus an exact quote. The citation check confirms that the ID exists and that the quote appears in it, so invented evidence is caught without trusting a model.
+**Narrow tools, served through MCP.** One read-only MCP server offers the four sources. Workers do not write raw database, log or metric queries. They call a few typed functions such as "search logs for this service, text and time window". This limits what a misled agent can do. It also lets the same functions run against recorded data.
+
+**Evidence is stored by code, not by the LLM.** When a tool returns data, the code saves it and assigns the ID. A citation is an evidence ID plus an exact quote. The citation check confirms that the ID exists and that the quote appears in it, so invented evidence is caught without trusting a model. The comparison ignores surrounding quotation marks and differences in spacing, because the chosen model sometimes adds them to honest quotes.
 
 **Root cause format.** The report names a cause category from a fixed list and the affected component, plus a plain explanation. The fixed fields make accuracy measurable.
 
@@ -144,6 +146,7 @@ This is the centre of the project.
 |---|---|
 | A source times out once | Retry with backoff; the report is unaffected |
 | A source stays down | The worker returns a gap; the others continue; confidence may be capped |
+| The model returns a malformed tool call or answer | Retry, then the worker returns a gap |
 | A worker invents evidence | The citation check rejects it; only that task runs again, with the reason; a second rejection becomes a gap |
 | The synthesizer invents or misquotes evidence | The citation check rejects the draft; only the synthesizer runs again |
 | Evidence is real but does not support the claim | The judge asks for more work or marks the report inconclusive |
@@ -155,7 +158,7 @@ This is the centre of the project.
 | The budget runs out | Stop, and report what is known, marked as cut short |
 | The process crashes | On restart, unfinished investigations resume from the last saved step |
 
-**One LangGraph constraint shapes this.** Parallel branches run in a transactional step: if any branch raises, none of that step's updates are applied. A worker must therefore never let an expected failure escape. After retries it returns a gap as ordinary data. Node timeouts work only on async nodes, so workers are async.
+**One LangGraph constraint shapes this.** Parallel branches run in a transactional step: if any branch raises, none of that step's updates are applied. A worker must therefore never let an expected failure escape. After retries, the node's `error_handler` returns a gap as ordinary data. A test on LangGraph 1.3.6 confirmed both behaviours: without a handler the whole run failed; with one, the other workers' results were kept and only the failed worker was retried. Node timeouts work only on async nodes, so workers are async.
 Sources: [parallel execution](https://docs.langchain.com/oss/python/langgraph/graph-api-control-flow), [fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance).
 
 **Crash recovery** uses LangGraph checkpoints in PostgreSQL with `sync` durability, which saves each step before the next begins. Resumed steps can run twice, so saving evidence and sending reports must be safe to repeat.
@@ -212,7 +215,7 @@ Each runs 3 times, because LLM output varies. Results go in the README with the 
 - Tests for every row of the failure table in section 7
 - An automated end-to-end test: start the demo system, break it, receive a report
 - GitHub Actions on every pull request
-- Traces through OpenTelemetry showing each step, its duration and tokens **(my call: vendor neutral)**
+- Traces through OpenTelemetry showing each step, its duration and tokens
 - Prompts kept in version control, and reviewed like code
 - Short decision records for the choices an interviewer would ask about
 - A README with a diagram, a recording of a failed run recovering, measured results and known limits
@@ -222,7 +225,7 @@ Each runs 3 times, because LLM output varies. Results go in the README with the 
 Each stage works on its own and gets its own plan and pull requests.
 
 1. **One incident, end to end.** Demo system, the provider outage, a real alert, the full pipeline and a stored report. Includes the citation check, time and token limits, and basic tracing.
-2. **Failure handling.** Every row of section 7, failure injection and crash recovery.
+2. **Failure handling.** Every row of section 7, failure injection, crash recovery and Langfuse.
 3. **Measurement.** Recording and replay, the remaining faults, about 20 incidents and the comparison.
 4. **Presentation.** README, recording, decision records and optional Slack delivery.
 
@@ -254,10 +257,51 @@ This shows the model is workable. It does not show that it reasons well about in
 
 Sources: [concurrency](https://github.com/ollama/ollama/blob/main/docs/faq.mdx), [context length](https://github.com/ollama/ollama/blob/main/docs/context-length.mdx).
 
-## 14. Left to the builder
+## 14. Technology
+
+| Area | Tool |
+|---|---|
+| Language | Python 3.14 |
+| Agents | LangGraph 1.3 |
+| Model access | Ollama, through `langchain-ollama` |
+| Tools for the agents | MCP, one read-only server |
+| Webhook and API | FastAPI, Uvicorn |
+| Data checks and settings | Pydantic, `pydantic-settings` |
+| HTTP calls | httpx |
+| Database | PostgreSQL, psycopg 3, SQLAlchemy 2, Alembic |
+| Command line | Typer |
+| App logs | structlog |
+| Agent tracing | OpenTelemetry, viewed in Langfuse |
+| Demo system monitoring | Prometheus, Alertmanager, Loki, Grafana |
+| Tests | pytest, `pytest-asyncio`, Testcontainers |
+| Code quality | uv, Ruff, ty |
+| Running it | Docker Compose |
+| Automated checks | GitHub Actions |
+
+The demo payment system uses Python, FastAPI and PostgreSQL too.
+
+- **Langfuse is optional at startup,** because self-hosting it adds 7 containers. The investigator must work without it.
+- **PostgreSQL holds the investigation queue,** since only one investigation runs at a time.
+- **Accuracy is scored by our own code,** because every recorded incident has a known answer.
+
+**Left out:** Redis, Celery and Kafka as a queue, Kubernetes, a vector database, LangSmith (self-hosting needs an Enterprise plan), LiteLLM (LangChain already allows switching models), DeepEval and Tempo.
+
+**Tested on Python 3.14.10:** the Python libraries install together, and a small LangGraph and Ollama run works. **Not yet run:** the MCP server, Langfuse, the monitoring containers, and saving progress to PostgreSQL. Stage 1 must prove all of these except Langfuse, which arrives in stage 2.
+
+## 15. Similar projects
+
+| Project | Relation to this one |
+|---|---|
+| [HolmesGPT](https://github.com/HolmesGPT/holmesgpt) | A mature incident agent with many integrations |
+| [OpenSRE](https://github.com/Tracer-Cloud/opensre) | A reliability agent for CI and production |
+| [OpsPilot](https://github.com/seppam/opspilot) | The closest: a LangGraph portfolio project with a demo stack, cited evidence and an evaluation |
+
+What sets this project apart is parallel specialist workers, a separate judge, and visible, measured behaviour when a worker fails. The README should lead with these and credit similar work.
+
+## 16. Left to the builder
 
 - Folder and module structure
-- Web framework, database access library and trace viewer
+- How logs are shipped to Loki
 - Exact prompts, schemas and list of cause categories
-- Languages and internals of the demo services, as long as they stay small
+- Internals of the demo services, as long as they stay small
 - Alert thresholds and traffic levels
