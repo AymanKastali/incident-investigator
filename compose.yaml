@@ -21,7 +21,7 @@ services:
     environment:
       POSTGRES_USER: investigator
       POSTGRES_DB: investigator
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make up to create .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env, or run make up without a .env to generate one}
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -50,7 +50,7 @@ services:
               capabilities: [gpu]
     restart: unless-stopped
 
-  # Runs once and exits. "make up" starts it on its own.
+  # Runs once and exits. "make up" runs it as a separate step, after the services are healthy.
   model-setup:
     <<: *hardening
     image: *ollama-image
