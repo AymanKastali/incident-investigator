@@ -1,0 +1,33 @@
+# Progress
+
+One line = one task = one PR, in build order. Details live in the
+[design](superpowers/specs/2026-12-23-incident-investigator-design.md) and [decisions](decisions/).
+
+## Stage 1: one incident, end to end
+
+- [ ] 1. Foundation: uv project, Ruff, ty, pytest, git hooks, GitHub Actions, production Dockerfile, Compose with PostgreSQL and Ollama on the GPU, model downloaded once into a volume
+- [ ] 2. Demo payment system: checkout and payments services, database, fake provider with a status page, traffic generator, deploy history, a command that breaks the provider
+- [ ] 3. Monitoring: Prometheus, Loki, Grafana and Alertmanager in Compose; a provider outage fires a real alert
+- [ ] 4. Evidence and source tools: evidence storage with IDs and migrations, secret removal, read-only MCP server for logs, metrics, deploys and provider status
+- [ ] 5. Planner and workers: LangGraph graph with PostgreSQL checkpoints, parallel async workers returning findings or gaps, citation check
+- [ ] 6. Synthesizer, judge and report: draft, second citation check, verdict, confidence cap, stored report, command-line run
+- [ ] 7. Webhook: token check, stored alert, background run one at a time, related alerts grouped; the outage produces a report with no manual step
+
+## Stage 2: failure handling
+
+Every row of the design's failure table gets a test.
+
+- [ ] 8. Source and worker failures: retries, gaps, malformed answers, invented evidence, planner fallback, failures triggered from the command line
+- [ ] 9. Report failures: invented evidence in the draft, judge rounds, synthesizer, judge or model down
+- [ ] 10. Limits and recovery: time and token limits, resume after a crash, results safe to save twice
+- [ ] 11. Agent tracing: OpenTelemetry, with Langfuse as an optional Compose profile
+
+## Stage 3: measurement
+
+- [ ] 12. Recorded incidents: a set with known answers, including misleading ones, that can be run again
+- [ ] 13. Scoring: accuracy and how often it is confidently wrong, with and without the judge and recovery
+
+## Stage 4: presentation
+
+- [ ] 14. Replay: show a recorded investigation without a model
+- [ ] 15. README: one-command setup, architecture, measured results, known limits, credits, recording of a failed run recovering
