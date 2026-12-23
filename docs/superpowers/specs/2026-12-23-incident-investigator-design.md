@@ -99,7 +99,7 @@ A Python service with two entry points that use the same core:
 
 **What counts as one outage (my call).** Alertmanager groups related alerts for the demo system, and each group gets one investigation. Alerts that join the group later are recorded with it but do not restart it. Repeats are ignored until the group is resolved. If it fires again after that, a new investigation starts.
 
-**Without an API key (my call).** Replaying a recorded incident uses saved model responses as well as saved source data, so a visitor can see a full run, including a failed worker, for free. Replay can also call a real model, which the evaluation does. Live investigations always need a key.
+**Without a model (my call).** Replaying a recorded incident uses saved model responses as well as saved source data, so a visitor without Ollama or a suitable GPU can see a full run, including a failed worker. Replay can also call a real model, which the evaluation does. Live investigations always need a model.
 
 Reports are stored, and can be read through the command line and an HTTP endpoint. Slack delivery is optional and comes in the last stage **(my call)**.
 
@@ -122,7 +122,7 @@ alert -> planner -> workers (parallel) -> citation check -> synthesizer -> citat
 
 **The citation check runs twice (my call).** After the workers, it catches a worker's invention and repeats only that task, once. A second rejection becomes a gap. After the synthesizer, it catches errors added while writing, and repeats only the synthesizer, once.
 
-**The judge can ask for new tasks (my call),** not only repeats. Otherwise a cause the planner missed could never be found. New tasks count towards the same limit on rounds and cost.
+**The judge can ask for new tasks (my call),** not only repeats. Otherwise a cause the planner missed could never be found. New tasks count towards the same limits on rounds and tokens.
 
 **Workers:** logs, metrics, deploys and provider status. A runbook worker is out of the first release **(my call: it adds document search without adding to the failure story)**.
 
@@ -179,8 +179,9 @@ Starting values **(my call)**, all configurable, to be adjusted after measuremen
 | Total time per investigation | 5 minutes |
 | Attempts per source call | 3 |
 | Extra rounds requested by the judge | 2 |
-| Cost per investigation | 0.50 USD |
-| Investigations at once | 3 |
+| Tokens per investigation | 100,000 |
+| Investigations at once | 1; others wait in a queue |
+| Model context per call | 8,192 tokens, set explicitly |
 
 ## 10. Measuring quality
 
@@ -193,7 +194,7 @@ Each recorded incident also stores the failures to inject and the expected outco
 - correct cause rate
 - **confidently wrong rate**: a wrong cause with high confidence. This matters most.
 - inconclusive rate, split into justified and unjustified
-- cost and duration
+- tokens and duration
 
 **Comparison.** The same incidents, with the same injected failures, run three ways **(my call)**:
 
@@ -203,7 +204,7 @@ Each recorded incident also stores the failures to inject and the expected outco
 
 Each runs 3 times, because LLM output varies. Results go in the README with the model name and date, including poor ones.
 
-**When it runs.** Normal tests use fake LLM responses, so they are free and need no key. They run on every pull request. The measured evaluation calls a real model and costs money, so it is started by hand, and must be run when a prompt or model changes.
+**When it runs.** Normal tests use fake LLM responses, so they are fast and need no model. They run on every pull request. The measured evaluation calls the real local model and takes a long time on one GPU, so it is started by hand, and must be run when a prompt or model changes.
 
 ## 11. Engineering standards
 
@@ -211,7 +212,7 @@ Each runs 3 times, because LLM output varies. Results go in the README with the 
 - Tests for every row of the failure table in section 7
 - An automated end-to-end test: start the demo system, break it, receive a report
 - GitHub Actions on every pull request
-- Traces through OpenTelemetry showing each step, its duration, tokens and cost **(my call: vendor neutral)**
+- Traces through OpenTelemetry showing each step, its duration and tokens **(my call: vendor neutral)**
 - Prompts kept in version control, and reviewed like code
 - Short decision records for the choices an interviewer would ask about
 - A README with a diagram, a recording of a failed run recovering, measured results and known limits
@@ -220,14 +221,38 @@ Each runs 3 times, because LLM output varies. Results go in the README with the 
 
 Each stage works on its own and gets its own plan and pull requests.
 
-1. **One incident, end to end.** Demo system, the provider outage, a real alert, the full pipeline and a stored report. Includes the citation check, time and cost limits, and basic tracing.
+1. **One incident, end to end.** Demo system, the provider outage, a real alert, the full pipeline and a stored report. Includes the citation check, time and token limits, and basic tracing.
 2. **Failure handling.** Every row of section 7, failure injection and crash recovery.
 3. **Measurement.** Recording and replay, the remaining faults, about 20 incidents and the comparison.
 4. **Presentation.** README, recording, decision records and optional Slack delivery.
 
-## 13. Open decision
+## 13. Model
 
-**Which LLM provider and model to use by default.** The code should depend on LangChain's common chat model interface, so the choice stays in configuration. It affects cost, results and what a visitor needs to run a live investigation.
+**Decided by the owner:** models run locally through Ollama for now.
+
+**Default model (my call):** `qwen3.5:9b`, with thinking turned off. The code depends on LangChain's common chat model interface, so another model or provider is a configuration change.
+
+A quick test on 2026-12-23, on an RTX 4070 Laptop GPU with 8 GB of memory:
+
+| Check | Result |
+|---|---|
+| Fits on the GPU with an 8,192-token context | Yes, 6.5 GB in use |
+| Structured output with an exact quote from a 100-line log | Valid in 5 of 5 calls that were checked |
+| Tool call with correct arguments | Yes, 1 of 1 |
+| One call with 2,100 tokens in and 100 out | 3.5 seconds |
+| Four such calls sent together | 14 seconds, processed one after another |
+
+This shows the model is workable. It does not show that it reasons well about incidents; section 10 measures that.
+
+**What this means for the design**
+
+- **Workers run in parallel, but their model calls queue.** Ollama handles one request at a time by default on this hardware. Source calls still overlap. `OLLAMA_NUM_PARALLEL` raises the limit, but needs more memory.
+- **Time spent waiting for the model is not a worker failure.** Timeouts on source calls are separate from timeouts on model calls, and model timeouts must allow for the queue.
+- **Set the context size explicitly.** Ollama defaults to 4,096 tokens on GPUs with less than 24 GB.
+- **Tools must return little data.** Each returns counts and a few sample lines, within a size limit, not whole logs.
+- **A small model makes more mistakes.** This makes the citation check and the confidence rules more important.
+
+Sources: [concurrency](https://github.com/ollama/ollama/blob/main/docs/faq.mdx), [context length](https://github.com/ollama/ollama/blob/main/docs/context-length.mdx).
 
 ## 14. Left to the builder
 
