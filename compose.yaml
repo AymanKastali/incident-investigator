@@ -1,0 +1,70 @@
+# Fixed, so volume names do not depend on the folder the repository is cloned into.
+name: incident-investigator
+
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-healthcheck-timing: &healthcheck-timing
+  interval: 5s
+  timeout: 3s
+  retries: 5
+  start_period: 30s
+
+x-ollama-image: &ollama-image ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    user: postgres
+    environment:
+      POSTGRES_USER: investigator
+      POSTGRES_DB: investigator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make up to create .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      <<: *healthcheck-timing
+      # Over TCP: the temporary server of the first-run setup listens only on the socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "investigator"]
+    restart: unless-stopped
+
+  ollama:
+    <<: *hardening
+    image: *ollama-image
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "ollama", "list"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  # Runs once and exits. "make up" starts it on its own.
+  model-setup:
+    <<: *hardening
+    image: *ollama-image
+    environment:
+      OLLAMA_HOST: ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
+    volumes:
+      - ./ollama/model-setup.sh:/model-setup.sh:ro
+    entrypoint: ["/model-setup.sh"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  postgres_data:
+  ollama_models:

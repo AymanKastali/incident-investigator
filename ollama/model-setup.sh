@@ -1,0 +1,38 @@
+#!/bin/sh
+# Prepares the model once: download it if missing, load it, and fail unless it runs fully on the GPU.
+# Ollama falls back to the CPU silently and still reports healthy, so only the loaded model tells.
+set -eu
+: "${OLLAMA_MODEL:?set OLLAMA_MODEL to the model to prepare}"
+
+# Exact names, not patterns: model names contain dots. Ollama adds ":latest" to a name without a tag.
+model_row() {
+    awk -v model="$OLLAMA_MODEL" '$1 == model || $1 == model ":latest"'
+}
+
+if ! ollama show "$OLLAMA_MODEL" >/dev/null 2>&1; then
+    ollama pull "$OLLAMA_MODEL"
+fi
+ollama list | model_row
+
+ollama run "$OLLAMA_MODEL" "" </dev/null
+
+loaded_models=$(ollama ps)
+loaded_model=$(echo "$loaded_models" | model_row)
+case "$loaded_model" in
+    *" 100% GPU "*)
+        echo "$loaded_model"
+        ;;
+    *)
+        cat >&2 <<EOF
+$OLLAMA_MODEL is not running fully on the GPU. "ollama ps" shows:
+$loaded_models
+
+Likely causes:
+- CUDA does not work on the host. This must print 0; if it does not, reboot:
+  python3 -c "import ctypes; print(ctypes.CDLL('libcuda.so.1').cuInit(0))"
+- The wrong Docker context. Docker Desktop cannot give containers the GPU; use the native engine.
+- Another program is using GPU memory. Check nvidia-smi, and "ollama ps" on the host.
+EOF
+        exit 1
+        ;;
+esac
