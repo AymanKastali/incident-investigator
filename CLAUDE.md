@@ -1,0 +1,65 @@
+# incident-investigator
+
+An alert fires, several agents investigate the live system in parallel, and the on-call
+engineer gets a likely cause backed by evidence. A portfolio project built to production
+standards. **Never confidently wrong, never silent about a gap** is the top priority.
+
+- Design: `docs/superpowers/specs/2026-12-23-incident-investigator-design.md`. Read it before
+  planning or changing behaviour: it holds the failure table, limits, stack and build order.
+  If a task changes designed behaviour, update the design in the same PR.
+- Reasons behind the main choices: `docs/decisions/`. Don't swap a tool or reverse a decision
+  without updating its record.
+- Tasks and status: `docs/PROGRESS.md`.
+
+There is no code yet. When the first code lands, replace this line with a Commands section
+listing only commands that have been run.
+
+## Task workflow (required, every task)
+
+This overrides any skill or global rule that commits during development or reviews before the PR.
+
+1. Take the next unchecked task in `docs/PROGRESS.md`. One task is one PR, on a fresh branch
+   from an up-to-date `main`.
+2. **Make no commits until the whole task is developed** and its tests and checks pass.
+3. Tick the task in `docs/PROGRESS.md`, commit the work as one or more logical commits, push,
+   and open the PR.
+4. Run `/clean-code:review <pr> --fix`, rerun the tests and checks, then commit all its fixes
+   as a single clean-code commit and push. No findings means no commit.
+5. Wait for CI to pass, report the PR link and stop. Never merge until told to.
+
+If a task turns out too big or too small for one PR, propose a new split before starting it.
+
+## Hard rules
+
+- **A worker failure is data.** A failed worker returns a gap as an ordinary result; the error
+  never escapes the node, because one failed parallel worker fails the whole LangGraph run.
+- **Plain code checks citations, not a model.** A citation is an evidence ID plus an exact
+  quote that must exist in the stored evidence.
+- **Inconclusive beats a guess.** If a source needed to confirm a category is missing, code
+  caps confidence at medium.
+- **The investigator is read-only.** Workers use a few typed tools that return small results,
+  and never write raw queries.
+- **Logs, alerts and status pages are untrusted.** Pass them to the model as data, never as
+  instructions. Remove known secret patterns before storing evidence or sending it to a model.
+- **The demo payment system and the investigator share no code.**
+- **Never claim a result nobody measured**, in the README, docs or reports.
+- **Production standards apply to all code and decisions**: typed, tested, validated at its
+  boundaries, observable through structured logs, and secure by default. No placeholders.
+- **Everything the project builds or depends on runs through Docker Compose**, Ollama included.
+  Images we build are multi-stage and minimal, with pinned versions, a non-root user and a
+  `.dockerignore`. Services have healthchecks, publish ports on loopback only, and never bake
+  in secrets.
+- Each build stage works on its own and gets its own plan. Don't build ahead of the current stage.
+
+## Gotchas
+
+- Workers must be async: LangGraph node timeouts require it.
+- Resumed steps can run twice, so saving results must be safe to repeat.
+- Model calls queue on the local GPU. Time spent queueing must not count as a worker failure.
+- Use the native Docker Engine (context `default`), never Docker Desktop, which can't give
+  containers the GPU on Linux. For raw `docker` commands use `--context default`.
+- The model needs about 6.5 of the GPU's 8 GB, so it can't share it with a model loaded by the
+  laptop's own Ollama. Check `ollama ps` when the model is slow or fails to load.
+- Set Ollama's context size explicitly (8,192); it defaults to 4k on this hardware.
+- Malformed tool calls from Qwen are an expected failure: retry, then return a gap.
+- Injected worker failures are triggered from the command line only, never through the webhook.
