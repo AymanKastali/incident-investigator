@@ -11,13 +11,14 @@ from structlog.contextvars import bound_contextvars
 from incident_investigator.investigation.judge import judge_conclusion
 from incident_investigator.investigation.planner import make_plan
 from incident_investigator.investigation.report import build_report
-from incident_investigator.investigation.report_storage import save_report
+from incident_investigator.investigation.report_storage import save_or_return_first_report
 from incident_investigator.investigation.state import (
     Alert,
+    InvestigatedAlert,
     InvestigationState,
     LikelyCause,
     Worker,
-    finished_report,
+    get_finished_report,
     validate_state,
 )
 from incident_investigator.investigation.synthesizer import draw_conclusion
@@ -96,7 +97,7 @@ class Investigator:
         final_state = await self._graph.ainvoke(
             first_state, _config(investigation_id), durability="sync"
         )
-        return finished_report(validate_state(final_state))
+        return get_finished_report(validate_state(final_state))
 
     def _build_graph(self, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
         # ty does not accept a TypedDict as one of the state types that LangGraph allows.
@@ -143,9 +144,7 @@ class Investigator:
         with _log_context(state, _JUDGE):
             conclusion = await judge_conclusion(
                 self._dependencies,
-                state["investigation_id"],
-                state["alert"],
-                state["results"],
+                _investigated_alert(state),
                 state["conclusion"],
             )
         return {"conclusion": conclusion}
@@ -159,10 +158,8 @@ class Investigator:
     async def _build_and_save_report(self, state: InvestigationState) -> Report:
         """Raises ReportFailedError, whatever went wrong."""
         try:
-            report = build_report(
-                state["investigation_id"], state["alert"], state["results"], state["conclusion"]
-            )
-            return await save_report(self._dependencies.sessions, report)
+            report = build_report(_investigated_alert(state), state["conclusion"])
+            return await save_or_return_first_report(self._dependencies.sessions, report)
         except Exception as error:  # noqa: BLE001 - it must not leave the node, whatever it is
             # Only its type, because a database error repeats the report and the address.
             logger.error("report failed", error=type(error).__name__)  # noqa: TRY400
@@ -170,15 +167,16 @@ class Investigator:
             raise ReportFailedError from None
 
 
+def _investigated_alert(state: InvestigationState) -> InvestigatedAlert:
+    return InvestigatedAlert(state["investigation_id"], state["alert"], state["results"])
+
+
 def _log_report(report: Report) -> None:
     """Log what a report concludes, without anything it quotes."""
-    finding_count = len(report.other_findings)
-    if isinstance(report.outcome, LikelyCause):
-        finding_count += len(report.outcome.supporting_findings)
     logger.info(
         "report saved",
         **_summarize(report.outcome),
-        findings=finding_count,
+        findings=report.finding_count,
         gaps=len(report.gaps),
     )
 

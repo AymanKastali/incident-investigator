@@ -82,13 +82,6 @@ def describe_findings(findings: Mapping[str, SourcedFinding]) -> str:
     return "\n".join(_describe_finding(label, finding) for label, finding in findings.items())
 
 
-def describe_gaps(results: Sequence[WorkerResult]) -> str:
-    """Return a heading and one line for each gap, or that there is none."""
-    gap_texts = [gap.text for result in results for gap in result.gaps]
-    gaps = "\n".join(gap_texts) if gap_texts else "nothing"
-    return f"Could not be checked:\n{gaps}"
-
-
 def _describe_finding(label: str, sourced: SourcedFinding) -> str:
     quotes = [
         f"  quote from {citation.evidence}: {citation.quote}"
@@ -96,3 +89,10 @@ def _describe_finding(label: str, sourced: SourcedFinding) -> str:
     ]
     statement = f"{label}, from the {sourced.worker} worker: {sourced.finding.statement}"
     return "\n".join([statement, *quotes])
+
+
+def describe_gaps(results: Sequence[WorkerResult]) -> str:
+    """Return a heading and one line for each gap, or that there is none."""
+    gap_texts = [gap.text for result in results for gap in result.gaps]
+    gaps = "\n".join(gap_texts) if gap_texts else "nothing"
+    return f"Could not be checked:\n{gaps}"

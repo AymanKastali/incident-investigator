@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -21,6 +22,7 @@ from incident_investigator.investigation.state import (
     Gap,
     GapKind,
     InconclusiveReason,
+    InvestigatedAlert,
     PossibleCause,
     Worker,
     WorkerResult,
@@ -104,7 +106,9 @@ def judge(source_tools, sessions, ollama, save):
             results = _results(label, label)
         dependencies = Dependencies(source_tools, sessions, ollama.language_model(**model_options))
         return await judge_conclusion(
-            dependencies, INVESTIGATION, ALERT, results, conclusion or _conclusion()
+            dependencies,
+            InvestigatedAlert(INVESTIGATION, ALERT, results),
+            conclusion or _conclusion(),
         )
 
     return judge_with
@@ -216,7 +220,7 @@ async def test_missing_evidence_is_a_failed_judge(judge, save, ollama):
 
 
 async def test_a_draft_that_cannot_be_judged_is_logged_without_a_traceback(judge, save, capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
 
     await judge(_verdict(), results=_results(await save("x" * 10_001), "E999999"))
     await judge(
@@ -261,7 +265,7 @@ async def test_a_conclusion_with_a_reason_is_not_judged(judge, ollama, reason):
     ],
 )
 async def test_a_failed_model_is_a_failed_judge(judge, capsys, verdict, details):
-    configure_logging()
+    configure_logging(sys.stdout)
 
     conclusion = await judge(verdict, time_limit_seconds=0.5)
 
@@ -269,7 +273,8 @@ async def test_a_failed_model_is_a_failed_judge(judge, capsys, verdict, details)
     assert details in capsys.readouterr().out
 
 
-async def test_a_lost_database_is_a_failed_judge(judge, save, sessions, ollama):
+async def test_a_lost_database_is_a_failed_judge(judge, save, sessions, ollama, capsys):
+    configure_logging(sys.stdout)
     label = await save()
     async with sessions() as session:
         await (await session.connection()).exec_driver_sql("DROP TABLE evidence")
@@ -277,6 +282,10 @@ async def test_a_lost_database_is_a_failed_judge(judge, save, sessions, ollama):
 
     assert await judge(_verdict(), results=_results(label, label)) == JUDGE_FAILED
     assert ollama.bodies == []
+    output = capsys.readouterr().out
+    assert "the cited evidence could not be read" in output
+    # A database error can name the host, so nothing of it is logged.
+    assert "exception" not in output
 
 
 async def test_a_cancelled_judge_is_not_a_failure(judge):

@@ -1,8 +1,9 @@
 """What an investigation knows, from the alert to its report."""
 
 import operator
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, NotRequired, Self, TypedDict
 from uuid import UUID
 
 from pydantic import (
@@ -13,6 +14,7 @@ from pydantic import (
     InstanceOf,
     TypeAdapter,
     ValidationError,
+    model_validator,
 )
 
 from incident_investigator.source_tools.period import (
@@ -144,10 +146,26 @@ class Conclusion(_Frozen):
     inconclusive_reason: InconclusiveReason | None = None
     judge_reason: str | None = None
 
+    @model_validator(mode="after")
+    def _must_say_something(self) -> Self:
+        if self.draft is None and self.inconclusive_reason is None:
+            message = "a conclusion needs a draft or a reason"
+            raise ValueError(message)
+        return self
+
     @property
     def accepted_draft(self) -> Draft | None:
         """The draft, unless there is a reason against it."""
         return self.draft if self.inconclusive_reason is None else None
+
+
+@dataclass(frozen=True)
+class InvestigatedAlert:
+    """An alert and what the workers returned about it."""
+
+    investigation_id: UUID
+    alert: Alert
+    results: Sequence[WorkerResult]
 
 
 class SourcedFinding(_Frozen):
@@ -192,6 +210,13 @@ class Report(_Frozen):
     gaps: list[ReportedGap]
     workers_without_problems: list[Worker]
 
+    @property
+    def finding_count(self) -> int:
+        """All findings, whether the cause rests on them or not."""
+        if isinstance(self.outcome, LikelyCause):
+            return len(self.outcome.supporting_findings) + len(self.other_findings)
+        return len(self.other_findings)
+
 
 class InvestigationState(TypedDict):
     """What the graph saves after each step.
@@ -228,7 +253,7 @@ def validate_state(values: Mapping[str, Any]) -> InvestigationState:
         raise InvalidStateError from None
 
 
-def finished_report(state: InvestigationState) -> Report:
+def get_finished_report(state: InvestigationState) -> Report:
     """Return the report of a finished run. Raises InvalidStateError if it has none."""
     report = state.get("report")
     if report is None:
@@ -246,3 +271,8 @@ def label_findings(results: Sequence[WorkerResult]) -> dict[str, SourcedFinding]
         for finding in result.findings
     ]
     return {f"F{number}": finding for number, finding in enumerate(findings, start=1)}
+
+
+def find_sources(draft: Draft, findings: Mapping[str, SourcedFinding]) -> set[Worker]:
+    """Return the workers whose findings the draft rests on."""
+    return {findings[label].worker for label in draft.supporting_labels}

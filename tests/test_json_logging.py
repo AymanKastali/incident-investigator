@@ -25,7 +25,7 @@ def _log_from_a_library():
 
 @pytest.mark.parametrize("log", [_log_our_own, _log_from_a_library])
 def test_every_entry_is_one_line_of_json(capsys, log):
-    configure_logging()
+    configure_logging(sys.stdout)
 
     log()
 
@@ -36,7 +36,7 @@ def test_every_entry_is_one_line_of_json(capsys, log):
 
 
 def test_exceptions_stay_on_one_line(capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
 
     try:
         int("broken")
@@ -48,7 +48,7 @@ def test_exceptions_stay_on_one_line(capsys):
 
 @pytest.mark.parametrize("library", ["httpx", "httpx2", "mcp.server.mcpserver.server"])
 def test_library_logs_of_every_request_are_silenced(capsys, library):
-    configure_logging()
+    configure_logging(sys.stdout)
 
     logging.getLogger(library).info("x")
 
@@ -57,7 +57,7 @@ def test_library_logs_of_every_request_are_silenced(capsys, library):
 
 @pytest.mark.parametrize("log", [_log_our_own, _log_from_a_library])
 def test_entries_carry_what_was_bound_to_the_context(capsys, log):
-    configure_logging()
+    configure_logging(sys.stdout)
 
     with structlog.contextvars.bound_contextvars(step="planner"):
         log()

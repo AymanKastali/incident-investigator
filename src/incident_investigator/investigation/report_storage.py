@@ -23,7 +23,7 @@ class SavedReport(Base):
     saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-async def save_report(sessions: Sessions, report: Report) -> Report:
+async def save_or_return_first_report(sessions: Sessions, report: Report) -> Report:
     """Store the report and return the stored one.
 
     An investigation's first report stays, because a resumed step can save a second time.

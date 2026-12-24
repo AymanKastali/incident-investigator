@@ -7,6 +7,7 @@ from incident_investigator.investigation.state import (
     Confidence,
     Gap,
     GapKind,
+    InvalidStateError,
     PossibleCause,
     Worker,
     WorkerResult,
@@ -67,6 +68,14 @@ def test_a_cause_without_its_needed_source_is_not_backed(category):
 
     assert not is_backed(CAUSES[category], set(Worker) - NEEDED[category], results)
     assert not is_backed(CAUSES[category], set(), results)
+
+
+@pytest.mark.parametrize("category", Category)
+def test_a_cause_that_is_not_backed_has_no_confidence(category):
+    results = _results(PAYMENTS_METRICS_GAP)
+
+    with pytest.raises(InvalidStateError):
+        confidence_in(CAUSES[category], set(Worker) - NEEDED[category], results)
 
 
 @pytest.mark.parametrize(

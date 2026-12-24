@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime
 
 import httpx
@@ -92,7 +93,7 @@ def _raise(error):
     ],
 )
 async def test_a_failed_model_is_a_planning_failure(ollama, capsys, answer, details):
-    configure_logging()
+    configure_logging(sys.stdout)
     ollama.answer = answer
 
     with pytest.raises(PlanningFailedError) as caught:

@@ -13,31 +13,29 @@ from incident_investigator.investigation.state import (
     ReportedFinding,
     ReportedGap,
     Worker,
+    find_sources,
     label_findings,
 )
 from incident_investigator.source_tools.outside_text import clean_outside_text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from uuid import UUID
 
     from incident_investigator.investigation.state import (
-        Alert,
         Citation,
         Conclusion,
         Draft,
+        InvestigatedAlert,
         SourcedFinding,
         WorkerResult,
     )
 
 
-def build_report(
-    investigation_id: UUID, alert: Alert, results: Sequence[WorkerResult], conclusion: Conclusion
-) -> Report:
+def build_report(investigated: InvestigatedAlert, conclusion: Conclusion) -> Report:
     """Return the report. Raises InvalidStateError if not every worker has exactly one result."""
-    ordered_results = _one_result_per_worker(results)
+    ordered_results = _one_result_per_worker(investigated.results)
     findings = label_findings(ordered_results)
-    supporting_labels = _supporting_labels(conclusion)
+    supporting_labels = _find_supporting_labels(conclusion)
     other_findings = [
         _report_finding(finding)
         for label, finding in findings.items()
@@ -47,9 +45,9 @@ def build_report(
         result.worker for result in ordered_results if not result.findings and not result.gaps
     ]
     return Report(
-        investigation_id=investigation_id,
-        alert=alert,
-        outcome=_outcome(conclusion, findings, ordered_results),
+        investigation_id=investigated.investigation_id,
+        alert=investigated.alert,
+        outcome=_decide_outcome(conclusion, findings, ordered_results),
         other_findings=other_findings,
         gaps=_report_gaps(ordered_results),
         workers_without_problems=workers_without_problems,
@@ -65,20 +63,20 @@ def _one_result_per_worker(results: Sequence[WorkerResult]) -> list[WorkerResult
     return [result_of[worker] for worker in Worker]
 
 
-def _supporting_labels(conclusion: Conclusion) -> list[str]:
+def _find_supporting_labels(conclusion: Conclusion) -> list[str]:
     """Return the labels of the findings that a cause rests on, so none if none was accepted."""
     draft = conclusion.accepted_draft
     return [] if draft is None else draft.supporting_labels
 
 
-def _outcome(
+def _decide_outcome(
     conclusion: Conclusion,
     findings: Mapping[str, SourcedFinding],
     results: Sequence[WorkerResult],
 ) -> LikelyCause | Inconclusive:
     accepted_draft = conclusion.accepted_draft
     if accepted_draft is not None:
-        return _likely_cause(accepted_draft, findings, results)
+        return _build_likely_cause(accepted_draft, findings, results)
     if conclusion.inconclusive_reason is None:
         raise InvalidStateError
     refused_draft = conclusion.draft
@@ -90,11 +88,11 @@ def _outcome(
     )
 
 
-def _likely_cause(
+def _build_likely_cause(
     draft: Draft, findings: Mapping[str, SourcedFinding], results: Sequence[WorkerResult]
 ) -> LikelyCause:
     supporting_findings = [findings[label] for label in draft.supporting_labels]
-    sources = {finding.worker for finding in supporting_findings}
+    sources = find_sources(draft, findings)
     return LikelyCause(
         cause=draft.cause,
         confidence=confidence_in(draft.cause, sources, results),

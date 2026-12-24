@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from uuid import uuid4
@@ -22,7 +23,7 @@ from incident_investigator.investigation.investigator import (
 from incident_investigator.investigation.planner import PlanningFailedError
 from incident_investigator.investigation.report_storage import (
     SavedReport,
-    save_report,
+    save_or_return_first_report,
 )
 from incident_investigator.investigation.source_client import CheckedAnswer, ToolFailedError
 from incident_investigator.investigation.state import (
@@ -389,9 +390,9 @@ async def test_no_original_error_is_saved_when_the_conclusion_fails(
 async def test_no_original_error_is_saved_or_logged_when_the_report_fails(
     open_investigator, ollama, connection_string, monkeypatch, capsys
 ):
-    configure_logging()
+    configure_logging(sys.stdout)
     _answer_with_an_outage(ollama)
-    monkeypatch.setattr(investigator_module, "save_report", _fail_with_a_password)
+    monkeypatch.setattr(investigator_module, "save_or_return_first_report", _fail_with_a_password)
 
     async with open_investigator() as investigator:
         with pytest.raises(ReportFailedError) as caught:
@@ -415,12 +416,12 @@ async def test_a_run_stopped_after_saving_can_be_resumed(
     is_saved = asyncio.Event()
 
     async def save_and_wait(*arguments):
-        await save_report(*arguments)
+        await save_or_return_first_report(*arguments)
         is_saved.set()
         await asyncio.sleep(60)
 
     with monkeypatch.context() as patch:
-        patch.setattr(investigator_module, "save_report", save_and_wait)
+        patch.setattr(investigator_module, "save_or_return_first_report", save_and_wait)
         async with open_investigator() as investigator:
             running = asyncio.create_task(investigator.start(investigation_id, ALERT))
             async with asyncio.timeout(10):
@@ -438,7 +439,7 @@ async def test_a_run_stopped_after_saving_can_be_resumed(
 
 
 async def test_each_report_is_logged_once(open_investigator, ollama, capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     _answer_with_an_outage(ollama)
     async with open_investigator() as investigator:
         await investigator.start(uuid4(), ALERT)
@@ -581,7 +582,7 @@ async def test_a_lost_database_fails_the_run(open_investigator, source_tools, co
 
 
 async def test_every_log_entry_names_its_investigation_and_step(open_investigator, capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     investigation_ids = [uuid4(), uuid4()]
 
     async with open_investigator() as investigator:

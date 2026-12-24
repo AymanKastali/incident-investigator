@@ -18,7 +18,7 @@ from incident_investigator.investigation.state import (
     SourcedFinding,
     Worker,
     WorkerResult,
-    finished_report,
+    get_finished_report,
     label_findings,
     validate_state,
 )
@@ -93,14 +93,14 @@ REPORT = Report(
 def test_a_finished_run_has_a_report():
     state = validate_state(_state(plan=PLAN, results=RESULTS, report=REPORT))
 
-    assert finished_report(state) == REPORT
+    assert get_finished_report(state) == REPORT
 
 
 def test_an_investigation_without_a_report_cannot_be_read():
     state = validate_state(_state(plan=PLAN, results=RESULTS))
 
     with pytest.raises(InvalidStateError):
-        finished_report(state)
+        get_finished_report(state)
 
 
 def _finding(statement):

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 
 import httpx
 import pytest
@@ -129,7 +130,7 @@ async def test_a_failed_call_frees_the_turn(ollama):
 
 
 async def test_logs_each_call_without_its_content(ollama, capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     ollama.answer = lambda _body: VALID
 
     with structlog.contextvars.bound_contextvars(investigation_id="the-id", step="logs"):
@@ -152,7 +153,7 @@ async def test_logs_each_call_without_its_content(ollama, capsys):
 
 
 async def test_logs_the_outcome_of_a_failed_call(ollama, capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     replies = iter(
         [ollama.reply(VALID, done_reason="length"), "yes", _refuse_request({}), asyncio.sleep(60)]
     )

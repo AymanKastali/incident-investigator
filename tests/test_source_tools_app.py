@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
@@ -263,7 +264,7 @@ async def test_an_unexpected_error_reveals_nothing():
 
 
 async def test_logs_each_call(capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     search = {**LOGS, "text": "searched words"}
 
     async with mcp_client() as client:
@@ -290,7 +291,7 @@ async def test_logs_each_call(capsys):
 
 
 async def test_logs_a_call_refused_for_load(capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     may_answer = asyncio.Event()
 
     async def slow_provider(request):

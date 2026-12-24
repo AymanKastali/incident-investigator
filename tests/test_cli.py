@@ -13,7 +13,7 @@ from incident_investigator import cli
 from incident_investigator.cli import app
 from incident_investigator.investigation.checkpoints import open_checkpointer
 from incident_investigator.investigation.investigator import Investigator
-from incident_investigator.investigation.report_text import to_text
+from incident_investigator.investigation.report_text import format_report
 from incident_investigator.investigation.state import Report
 from incident_investigator.investigation.workers import Dependencies
 
@@ -99,7 +99,7 @@ def test_prints_only_the_report(connection_string):
 
     report = _stored_report(connection_string)
     assert result.exit_code == 0
-    assert result.stdout == to_text(report) + "\n"
+    assert result.stdout == format_report(report) + "\n"
     entries = [json.loads(line) for line in result.stderr.splitlines()]
     assert entries[0]["event"] == "investigation started"
     assert UUID(entries[0]["investigation_id"]) == report.investigation_id

@@ -59,7 +59,7 @@ _REASONS = {
 }
 
 
-def to_text(report: Report) -> str:
+def format_report(report: Report) -> str:
     """Return the report as an engineer reads it, without the sections that have no content."""
     match report.outcome:
         case LikelyCause() as likely_cause:
