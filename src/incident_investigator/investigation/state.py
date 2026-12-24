@@ -1,10 +1,9 @@
-"""What an investigation knows, from the alert to what each worker returned."""
+"""What an investigation knows, from the alert to its report."""
 
 import operator
-from collections import Counter
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, NotRequired, TypedDict
-from uuid import UUID  # noqa: TC003 - Pydantic reads the state's types
+from uuid import UUID
 
 from pydantic import (
     AwareDatetime,
@@ -21,7 +20,7 @@ from incident_investigator.source_tools.period import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 MOST_CITATIONS = 2
 
@@ -98,6 +97,8 @@ class Finding(_Frozen):
 class Gap(_Frozen):
     kind: GapKind
     text: str
+    # The service the failed query was about, if it was about one.
+    service: str | None = None
 
 
 class WorkerResult(_Frozen):
@@ -106,6 +107,84 @@ class WorkerResult(_Frozen):
     worker: Worker
     findings: list[Finding]
     gaps: list[Gap]
+
+
+class InconclusiveReason(StrEnum):
+    """Why a report names no likely cause."""
+
+    NO_FINDINGS = "no_findings"
+    NO_CAUSE_FOUND = "no_cause_found"
+    SYNTHESIZER_FAILED = "synthesizer_failed"
+    INVENTED_REFERENCE = "invented_reference"
+    NOT_BACKED_BY_NEEDED_SOURCE = "not_backed_by_needed_source"
+    REJECTED_BY_JUDGE = "rejected_by_judge"
+    JUDGE_FAILED = "judge_failed"
+
+
+class Confidence(StrEnum):
+    """How sure a likely cause is. A weaker one is inconclusive, so there is no "low"."""
+
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+class Draft(_Frozen):
+    """A cause that still has to be checked. It names its findings by their labels, such as F1."""
+
+    cause: PossibleCause
+    explanation: str
+    supporting_findings: list[str]
+
+
+class Conclusion(_Frozen):
+    """Accepted if it has a draft and no reason against it."""
+
+    draft: Draft | None = None
+    inconclusive_reason: InconclusiveReason | None = None
+    judge_reason: str | None = None
+
+
+class SourcedFinding(_Frozen):
+    worker: Worker
+    finding: Finding
+
+
+# The texts of a report have no length limits, because cleaning can make a text longer.
+class ReportedFinding(_Frozen):
+    worker: Worker
+    statement: str
+    citations: list[Citation]
+
+
+class ReportedGap(_Frozen):
+    worker: Worker
+    kind: GapKind
+    service: str | None
+    text: str
+
+
+class LikelyCause(_Frozen):
+    cause: PossibleCause
+    confidence: Confidence
+    explanation: str
+    supporting_findings: list[ReportedFinding]
+
+
+class Inconclusive(_Frozen):
+    reason: InconclusiveReason
+    unconfirmed_cause: PossibleCause | None = None
+    judge_reason: str | None = None
+
+
+class Report(_Frozen):
+    """What the on-call engineer gets, with every finding and every gap."""
+
+    investigation_id: UUID
+    alert: Alert
+    outcome: LikelyCause | Inconclusive
+    other_findings: list[ReportedFinding]
+    gaps: list[ReportedGap]
+    workers_without_problems: list[Worker]
 
 
 class InvestigationState(TypedDict):
@@ -120,13 +199,8 @@ class InvestigationState(TypedDict):
     incident_period: InstanceOf[Period]
     plan: NotRequired[InstanceOf[Plan]]
     results: Annotated[list[InstanceOf[WorkerResult]], operator.add]
-
-
-class InvestigationResult(_Frozen):
-    """The plan, and one result from each worker."""
-
-    plan: InstanceOf[Plan]
-    results: list[InstanceOf[WorkerResult]]
+    conclusion: NotRequired[InstanceOf[Conclusion]]
+    report: NotRequired[InstanceOf[Report]]
 
 
 class InvalidStateError(Exception):
@@ -148,11 +222,21 @@ def validate_state(values: Mapping[str, Any]) -> InvestigationState:
         raise InvalidStateError from None
 
 
-def to_result(state: InvestigationState) -> InvestigationResult:
-    """Return what a finished run found. Raises InvalidStateError if a part of it is missing."""
-    plan = state.get("plan")
-    results_per_worker = Counter(result.worker for result in state["results"])
-    has_one_result_per_worker = results_per_worker == Counter(Worker)
-    if plan is None or not has_one_result_per_worker:
+def finished_report(state: InvestigationState) -> Report:
+    """Return the report of a finished run. Raises InvalidStateError if it has none."""
+    report = state.get("report")
+    if report is None:
         raise InvalidStateError
-    return InvestigationResult(plan=plan, results=state["results"])
+    return report
+
+
+def label_findings(results: Sequence[WorkerResult]) -> dict[str, SourcedFinding]:
+    """Name each finding F1, F2 and so on, always in the same order of workers."""
+    findings = [
+        SourcedFinding(worker=worker, finding=finding)
+        for worker in Worker
+        for result in results
+        if result.worker is worker
+        for finding in result.findings
+    ]
+    return {f"F{number}": finding for number, finding in enumerate(findings, start=1)}

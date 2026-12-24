@@ -4,6 +4,9 @@ from alembic import context
 
 from incident_investigator.evidence import Base
 
+# Unused, but only an imported table is part of Base.metadata.
+from incident_investigator.investigation import report_storage  # noqa: F401
+
 # LangGraph creates and updates these itself. By their exact names, so that any other unknown
 # table is still noticed.
 _CHECKPOINT_TABLES = frozenset(

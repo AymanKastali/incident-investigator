@@ -43,8 +43,8 @@ async def _saved_evidence(sessions):
         return (await session.scalars(select(Evidence).order_by(Evidence.id))).all()
 
 
-def _source_gap(text):
-    return Gap(kind=GapKind.SOURCE_NOT_CHECKED, text=text)
+def _source_gap(text, service="payments"):
+    return Gap(kind=GapKind.SOURCE_NOT_CHECKED, text=text, service=service)
 
 
 async def test_an_answer_is_saved_as_evidence(sessions):
@@ -63,8 +63,8 @@ async def test_an_answer_is_saved_as_evidence(sessions):
 @pytest.mark.parametrize(
     ("query", "gap"),
     [
-        (SEARCH, "search_logs of payments: Could not check it"),
-        (STATUS, "get_provider_status: Could not check it"),
+        (SEARCH, _source_gap("search_logs of payments: Could not check it")),
+        (STATUS, _source_gap("get_provider_status: Could not check it", service=None)),
     ],
 )
 async def test_a_failed_tool_is_a_gap(sessions, query, gap):
@@ -72,7 +72,7 @@ async def test_a_failed_tool_is_a_gap(sessions, query, gap):
 
     await collection.run(query)
 
-    assert collection.gaps == [_source_gap(gap)]
+    assert collection.gaps == [gap]
     assert collection.evidence == []
     assert await _saved_evidence(sessions) == []
 
@@ -94,6 +94,26 @@ async def test_unknown_missing_data_is_a_gap_and_the_text_is_kept(sessions):
     text = "search_logs of payments: missing data could not be ruled out"
     assert collection.gaps == [_source_gap(text)]
     assert len(collection.evidence) == 1
+
+
+@pytest.mark.parametrize(("query", "service"), [(SEARCH, "payments"), (STATUS, None)])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        ToolFailedError("Could not check it"),
+        CheckedAnswer("x" * 10_001, []),
+        CheckedAnswer("text", None),
+        CheckedAnswer("text", ["no lines"]),
+    ],
+    ids=["failed tool", "too long", "unknown missing data", "missing data"],
+)
+async def test_a_gap_names_the_service_of_its_query(sessions, query, service, answer):
+    collection = _collect(sessions, answer)
+
+    await collection.run(query)
+
+    (gap,) = collection.gaps
+    assert gap.service == service
 
 
 async def test_the_same_silence_is_one_gap(sessions):

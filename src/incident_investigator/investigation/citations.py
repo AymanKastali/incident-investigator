@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from uuid import UUID
 
-    from incident_investigator.evidence import Sessions
+    from incident_investigator.evidence import Evidence, Sessions
     from incident_investigator.investigation.state import Citation
 
 # A shorter quote, such as "0", is found almost anywhere.
@@ -29,14 +29,21 @@ def evidence_label(evidence_id: int) -> str:
 
 async def is_citation_valid(sessions: Sessions, investigation_id: UUID, citation: Citation) -> bool:
     """Tell whether this investigation has the evidence and the quote is in it."""
-    label = _LABEL.fullmatch(citation.evidence)
-    if label is None:
-        return False
-    evidence_id = int(label[1])
-    evidence = await find_evidence(sessions, investigation_id, evidence_id)
+    evidence = await find_cited_evidence(sessions, investigation_id, citation)
     if evidence is None:
         return False
     return is_quoted(citation.quote, evidence.content)
+
+
+async def find_cited_evidence(
+    sessions: Sessions, investigation_id: UUID, citation: Citation
+) -> Evidence | None:
+    """Return the evidence that a citation names, or None if this investigation has none."""
+    label = _LABEL.fullmatch(citation.evidence)
+    if label is None:
+        return None
+    evidence_id = int(label[1])
+    return await find_evidence(sessions, investigation_id, evidence_id)
 
 
 def is_quoted(quote: str, content: str) -> bool:

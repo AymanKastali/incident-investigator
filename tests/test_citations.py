@@ -5,6 +5,7 @@ import pytest
 from incident_investigator.evidence import save_evidence
 from incident_investigator.investigation.citations import (
     evidence_label,
+    find_cited_evidence,
     is_citation_valid,
     is_quoted,
 )
@@ -61,6 +62,10 @@ async def test_finds_the_evidence_by_its_label(sessions):
 
     assert label == f"E{saved.id}"
     citation = Citation(evidence=label, quote="payments 1.4.2")
+    found = await find_cited_evidence(sessions, INVESTIGATION, citation)
+    assert found is not None
+    assert (found.id, found.content) == (saved.id, "payments 1.4.2")
+    assert await find_cited_evidence(sessions, uuid4(), citation) is None
     assert await is_citation_valid(sessions, INVESTIGATION, citation)
     assert not await is_citation_valid(sessions, uuid4(), citation)
     changed = Citation(evidence=label, quote="payments 1.4.3")
@@ -76,4 +81,5 @@ async def test_finds_the_evidence_by_its_label(sessions):
 async def test_an_unknown_or_malformed_label_is_not_valid(sessions, label):
     citation = Citation(evidence=label, quote="payments 1.4.2")
 
+    assert await find_cited_evidence(sessions, INVESTIGATION, citation) is None
     assert not await is_citation_valid(sessions, INVESTIGATION, citation)

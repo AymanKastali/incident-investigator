@@ -1,0 +1,130 @@
+"""Turns a finished investigation into a report with every finding and every gap."""
+
+from collections import Counter
+from typing import TYPE_CHECKING
+
+from incident_investigator.investigation.confidence import confidence_in
+from incident_investigator.investigation.state import (
+    Inconclusive,
+    InvalidStateError,
+    LikelyCause,
+    Report,
+    ReportedFinding,
+    ReportedGap,
+    Worker,
+    label_findings,
+)
+from incident_investigator.source_tools.outside_text import clean_outside_text
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from uuid import UUID
+
+    from incident_investigator.investigation.state import (
+        Alert,
+        Citation,
+        Conclusion,
+        Draft,
+        SourcedFinding,
+        WorkerResult,
+    )
+
+
+def build_report(
+    investigation_id: UUID, alert: Alert, results: Sequence[WorkerResult], conclusion: Conclusion
+) -> Report:
+    """Return the report. Raises InvalidStateError if not every worker has exactly one result."""
+    ordered_results = _one_result_per_worker(results)
+    findings = label_findings(ordered_results)
+    supporting_labels = _supporting_labels(conclusion)
+    return Report(
+        investigation_id=investigation_id,
+        alert=alert,
+        outcome=_outcome(conclusion, findings, ordered_results),
+        other_findings=[
+            _report_finding(finding)
+            for label, finding in findings.items()
+            if label not in supporting_labels
+        ],
+        gaps=_report_gaps(ordered_results),
+        workers_without_problems=[
+            result.worker for result in ordered_results if not result.findings and not result.gaps
+        ],
+    )
+
+
+def _one_result_per_worker(results: Sequence[WorkerResult]) -> list[WorkerResult]:
+    """Return the results in the order of the workers, because LangGraph has its own order."""
+    results_per_worker = Counter(result.worker for result in results)
+    if results_per_worker != Counter(Worker):
+        raise InvalidStateError
+    result_of = {result.worker: result for result in results}
+    return [result_of[worker] for worker in Worker]
+
+
+def _supporting_labels(conclusion: Conclusion) -> list[str]:
+    """Return the findings that a cause rests on, so none if no cause was accepted."""
+    if conclusion.draft is None or conclusion.inconclusive_reason is not None:
+        return []
+    return conclusion.draft.supporting_findings
+
+
+def _outcome(
+    conclusion: Conclusion,
+    findings: Mapping[str, SourcedFinding],
+    results: Sequence[WorkerResult],
+) -> LikelyCause | Inconclusive:
+    draft = conclusion.draft
+    if conclusion.inconclusive_reason is not None:
+        judge_reason = conclusion.judge_reason
+        return Inconclusive(
+            reason=conclusion.inconclusive_reason,
+            unconfirmed_cause=None if draft is None else draft.cause,
+            judge_reason=None if judge_reason is None else clean_outside_text(judge_reason),
+        )
+    if draft is None:
+        raise InvalidStateError
+    return _likely_cause(draft, findings, results)
+
+
+def _likely_cause(
+    draft: Draft, findings: Mapping[str, SourcedFinding], results: Sequence[WorkerResult]
+) -> LikelyCause:
+    supporting_findings = [findings[label] for label in draft.supporting_findings]
+    sources = {finding.worker for finding in supporting_findings}
+    return LikelyCause(
+        cause=draft.cause,
+        confidence=confidence_in(draft.cause, sources, results),
+        explanation=clean_outside_text(draft.explanation),
+        supporting_findings=[_report_finding(finding) for finding in supporting_findings],
+    )
+
+
+def _report_finding(sourced: SourcedFinding) -> ReportedFinding:
+    return ReportedFinding(
+        worker=sourced.worker,
+        statement=clean_outside_text(sourced.finding.statement),
+        citations=[_with_single_spaces(citation) for citation in sourced.finding.citations],
+    )
+
+
+def _with_single_spaces(citation: Citation) -> Citation:
+    """Remove control characters that count as spaces.
+
+    Nothing more, because the evidence is clean already, and cleaning a quote again can change it.
+    """
+    quote = " ".join(citation.quote.split())
+    return citation.model_copy(update={"quote": quote})
+
+
+def _report_gaps(results: Sequence[WorkerResult]) -> list[ReportedGap]:
+    return [
+        ReportedGap(
+            worker=result.worker,
+            kind=gap.kind,
+            service=gap.service,
+            text=clean_outside_text(gap.text),
+        )
+        for result in results
+        for gap in result.gaps
+    ]

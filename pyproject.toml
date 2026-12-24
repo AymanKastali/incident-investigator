@@ -49,7 +49,11 @@ strict-checking = true # A005 also covers nested modules: none may shadow the st
 
 [tool.ruff.lint.flake8-type-checking]
 # Pydantic and SQLAlchemy read the field types.
-runtime-evaluated-base-classes = ["pydantic.BaseModel", "sqlalchemy.orm.DeclarativeBase"]
+runtime-evaluated-base-classes = [
+    "pydantic.BaseModel",
+    "sqlalchemy.orm.DeclarativeBase",
+    "incident_investigator.evidence.Base",
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["incident_investigator"]
