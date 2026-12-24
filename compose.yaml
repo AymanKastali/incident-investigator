@@ -110,6 +110,7 @@ services:
     environment:
       OUTAGE_MARKER: /run/outage/started
     # In memory, so restarting the provider ends the outage.
+    # The uid and gid must match DEMO_UID and DEMO_GID in demo/Dockerfile.
     tmpfs: /run/outage:uid=10001,gid=10001,mode=0700
     healthcheck: *demo-http-healthcheck
 
@@ -142,7 +143,7 @@ services:
       HEARTBEAT_FILE: /tmp/last-order
     healthcheck:
       <<: *healthcheck-timing
-      test: ["CMD-SHELL", "find /tmp/last-order -newermt '-10 seconds' | grep -q ."]
+      test: ["CMD-SHELL", "find \"$$HEARTBEAT_FILE\" -newermt '-10 seconds' | grep -q ."]
     depends_on:
       checkout:
         condition: service_healthy

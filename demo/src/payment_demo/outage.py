@@ -11,16 +11,17 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Outage:
-    """An outage that started when its marker file was created."""
+    """The provider's outage, which is in progress while its marker file exists."""
 
     marker: Path
 
     def start(self) -> None:
-        # Creating the file only if it is missing keeps the start time of a running outage.
+        """Start the outage. One already in progress keeps its start time."""
         with suppress(FileExistsError):
             self.marker.touch(exist_ok=False)
 
     def end(self) -> None:
+        """End the outage, if there is one."""
         self.marker.unlink(missing_ok=True)
 
     def started_at(self) -> datetime | None:

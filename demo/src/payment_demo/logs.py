@@ -1,4 +1,4 @@
-"""JSON logging shared by every service of the demo."""
+"""JSON logging shared by every service of the demo, and the durations they log."""
 
 import logging
 import sys

@@ -66,6 +66,7 @@ def test_payment_succeeds_when_the_provider_accepts(client):
     [
         (httpx2.ReadTimeout("slow"), "provider did not respond"),
         (httpx2.ConnectError("refused"), "provider could not be reached"),
+        (httpx2.DecodingError("corrupt"), "provider answer could not be read"),
     ],
 )
 def test_payment_fails_when_the_provider_does_not_answer(client, provider, error, event):

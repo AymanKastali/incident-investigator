@@ -23,13 +23,14 @@ async def send_orders(
 
     The heartbeat file is touched for each order, so a healthcheck can tell that orders still flow.
     """
-    clock = asyncio.get_running_loop()
-    first_order_at = clock.time()
+    event_loop = asyncio.get_running_loop()
+    first_order_at = event_loop.time()
     async with asyncio.TaskGroup() as orders:
         for order_number in count():
             # Computed from the first order, so that small delays do not add up.
             order_at = first_order_at + order_number * interval_seconds
-            await asyncio.sleep(order_at - clock.time())
+            seconds_until_order = order_at - event_loop.time()
+            await asyncio.sleep(seconds_until_order)
             orders.create_task(_place_order(checkout))
             await asyncio.to_thread(heartbeat_file.touch)
 
