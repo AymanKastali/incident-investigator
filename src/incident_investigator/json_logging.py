@@ -1,0 +1,36 @@
+"""JSON logging for every process of the investigator."""
+
+import logging
+import sys
+
+import structlog
+from structlog.stdlib import ProcessorFormatter
+
+
+def configure_logging() -> None:
+    """Write every log entry, the libraries' included, as one line of JSON on standard output."""
+    shared_processors = [
+        structlog.stdlib.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso", utc=True),
+        # Not dict_tracebacks, which would also log local variables.
+        structlog.processors.format_exc_info,
+    ]
+    structlog.configure(
+        processors=[*shared_processors, ProcessorFormatter.wrap_for_formatter],
+        logger_factory=structlog.stdlib.LoggerFactory(),
+    )
+    json_formatter = ProcessorFormatter(
+        foreign_pre_chain=shared_processors,
+        processors=[
+            ProcessorFormatter.remove_processors_meta,
+            structlog.processors.JSONRenderer(),
+        ],
+    )
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(json_formatter)
+    logging.basicConfig(handlers=[handler], level=logging.INFO, force=True)
+
+    # At INFO, httpx2 logs addresses with the query in them, and mcp repeats each failed tool call.
+    for library in ("httpx2", "mcp"):
+        logging.getLogger(library).setLevel(logging.WARNING)

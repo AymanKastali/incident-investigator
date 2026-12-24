@@ -5,7 +5,15 @@ description = "Multi-agent incident investigator: finds the likely cause of an o
 requires-python = ">=3.14,<3.15"
 classifiers = ["Private :: Do Not Upload"]
 dependencies = [
+    "alembic==1.20.1",
+    "httpx2==2.18.2",
+    "mcp==2.4.1",
+    "psycopg[binary]==3.3.11",
+    "pydantic==2.14.4",
+    "sqlalchemy[asyncio]==2.1.10",
+    "structlog==26.1.0",
     "typer==0.29.5",
+    "uvicorn==0.58.0",
 ]
 
 [project.scripts]
@@ -34,6 +42,10 @@ ignore = [
 [tool.ruff.lint.flake8-builtins]
 strict-checking = true # A005 also covers nested modules: none may shadow the stdlib
 
+[tool.ruff.lint.flake8-type-checking]
+# Pydantic and SQLAlchemy read the field types.
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "sqlalchemy.orm.DeclarativeBase"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["incident_investigator"]
 
@@ -43,12 +55,17 @@ convention = "google"
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = [
     "S101",    # pytest asserts
+    "S105",    # fake secrets are the point of a test
+    "S106",    # fake secrets are the point of a test
     "S603",    # tests run our own script
     "PLR2004", # literal values are the point of a test
     "D",       # tests are named, not documented
     "INP001",  # tests dirs have no __init__.py (pytest --import-mode=importlib)
     "TC",      # tests import pytest types at runtime; deferring them buys nothing
     "ANN",     # fixtures and tests need no annotations
+]
+"**/migrations/versions/*" = [
+    "N999", # Alembic orders the files by the number at the start of their names
 ]
 
 [tool.ty.src]
@@ -64,5 +81,6 @@ dev = [
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "ruff==0.17.8",
+    "testcontainers==4.16.0",
     "ty==1.5.0",
 ]
