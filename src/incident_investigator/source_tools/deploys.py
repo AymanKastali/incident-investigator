@@ -9,6 +9,7 @@ from psycopg.rows import class_row
 from incident_investigator.source_tools.failures import checking
 from incident_investigator.source_tools.outside_text import clean_outside_text
 from incident_investigator.source_tools.period import Period, format_time
+from incident_investigator.source_tools.tool_answer import ToolAnswer
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -32,17 +33,16 @@ class _DeployRow:
     deploys_in_period: int
 
 
-async def list_deploys(connection_string: str, period: Period) -> str:
+async def list_deploys(connection_string: str, period: Period) -> ToolAnswer:
     """Describe the deploys in the period, newest first."""
     async with checking("the deploy history"):
         newest_deploys = await _read_newest_deploys(connection_string, period)
-    return "\n".join(
-        [
-            f"Deploys of checkout and payments from {period}",
-            *_describe_total(newest_deploys),
-            *(_describe_deploy(deploy) for deploy in newest_deploys),
-        ]
-    )
+    lines = [
+        f"Deploys of checkout and payments from {period}",
+        *_describe_total(newest_deploys),
+        *(_describe_deploy(deploy) for deploy in newest_deploys),
+    ]
+    return ToolAnswer("\n".join(lines))
 
 
 async def _read_newest_deploys(connection_string: str, period: Period) -> list[_DeployRow]:

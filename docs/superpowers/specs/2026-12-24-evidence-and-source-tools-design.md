@@ -46,6 +46,7 @@ New libraries, checked on 2026-12-24: `mcp` 2.4.1, `httpx2` 2.18.2, `psycopg[bin
 - A period is a start and an optional end, both with a time zone. Without an end it runs until now. It is refused if it ends before it starts, ends in the future, is longer than 24 hours or falls outside the years 1 to 9999 in UTC.
 - The search text has 1 to 200 characters and no control characters. It is matched exactly and case-sensitively. It is escaped before it goes into the log query, so it cannot change the query.
 - A refused argument is a tool error that says what is allowed, so the model can correct itself.
+- Every answer also carries a list of the data that is missing behind it, in the MCP result's `_meta` field under `incident-investigator/missing-data`. It is empty when nothing is missing. Added in [task 5](2026-12-24-planner-and-workers-design.md#missing-data-is-a-gap-too), which describes what counts as missing.
 
 **Results** are short plain text, because that is what the model reads and quotes.
 
@@ -67,7 +68,7 @@ New libraries, checked on 2026-12-24: `mcp` 2.4.1, `httpx2` 2.18.2, `psycopg[bin
 | Measured, but no requests in a step | `no requests`, never 0% failed |
 | A source times out, refuses, or answers with something unreadable | A tool error that says `Could not check`, then names the source and the reason |
 
-The tools do not judge a missing stretch, because a quiet service looks the same. They only make it visible.
+The text does not judge a missing stretch, because a quiet service looks the same. It only makes it visible. The list of missing data names it, with both explanations.
 
 Every failure is an MCP tool error, never an ordinary result, so none can be quoted as evidence. The wording separates a refused argument from a source that could not be checked, and task 5 copies it into the gap.
 

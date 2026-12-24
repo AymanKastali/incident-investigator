@@ -10,6 +10,7 @@ from incident_investigator.source_tools import Service
 from incident_investigator.source_tools.failures import checking
 from incident_investigator.source_tools.period import EPOCH, Period, format_time
 from incident_investigator.source_tools.query_api import Answer, fetch_results
+from incident_investigator.source_tools.tool_answer import ToolAnswer
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -40,7 +41,7 @@ _DURATION_METRICS = {
 
 async def get_request_metrics(
     prometheus: httpx2.AsyncClient, service: Service, period: Period
-) -> str:
+) -> ToolAnswer:
     """Describe the requests of a service in up to 10 equal steps."""
     steps = _Steps.covering(period)
     metric = _DURATION_METRICS[service]
@@ -50,6 +51,7 @@ async def get_request_metrics(
         readable_shares = await _query_readable_shares(prometheus, steps, service)
 
     lines = [f"Requests of {service} from {_describe_steps(steps)}"]
+    incomplete_steps: list[Period] = []
     for step in steps.periods():
         requests = _RequestsInStep(
             success=metric.success,
@@ -58,7 +60,23 @@ async def get_request_metrics(
         )
         readable_share = readable_shares.get(_to_milliseconds(step.end))
         lines.append(f"{step}: {requests.describe()}; {_describe_readable(readable_share)}")
-    return "\n".join(lines)
+        was_always_readable = readable_share == 1
+        is_complete = requests.were_measured and was_always_readable
+        if not is_complete:
+            incomplete_steps.append(step)
+    return ToolAnswer("\n".join(lines), _describe_missing_data(service, steps, incomplete_steps))
+
+
+def _describe_missing_data(
+    service: Service, steps: _Steps, incomplete_steps: list[Period]
+) -> tuple[str, ...]:
+    if not incomplete_steps:
+        return ()
+    affected_period = Period(incomplete_steps[0].start, incomplete_steps[-1].end)
+    affected_steps = f"{len(incomplete_steps)} of {steps.count} {_step_word(steps.count)}"
+    return (
+        f"The metrics of {service} are incomplete in {affected_steps}, from {affected_period}.",
+    )
 
 
 @dataclass(frozen=True)
@@ -98,12 +116,15 @@ class _RequestsInStep:
     rates: dict[str, float]
     duration_rates: dict[str, float]
 
+    @property
+    def were_measured(self) -> bool:
+        return self.success in self.rates and _FAILED in self.rates
+
     def describe(self) -> str:
-        success_rate = self.rates.get(self.success)
-        failure_rate = self.rates.get(_FAILED)
-        if success_rate is None or failure_rate is None:
+        if not self.were_measured:
             return "no data"
-        total_rate = success_rate + failure_rate
+        failure_rate = self.rates[_FAILED]
+        total_rate = self.rates[self.success] + failure_rate
         if total_rate == 0:
             return "no requests"
         figures = [
@@ -128,9 +149,13 @@ class _RequestsInStep:
 
 
 def _describe_steps(steps: _Steps) -> str:
-    step_word = "step" if steps.count == 1 else "steps"
+    step_word = _step_word(steps.count)
     step_seconds = steps.length.total_seconds()
     return f"{steps.whole_period()}, in {steps.count} {step_word} of {step_seconds:g} seconds"
+
+
+def _step_word(count: int) -> str:
+    return "step" if count == 1 else "steps"
 
 
 def _describe_rate(rate: float) -> str:

@@ -8,7 +8,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated
 
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import AfterValidator, AwareDatetime, Field
 from starlette.datastructures import Headers
 from starlette.responses import Response
@@ -22,6 +22,7 @@ from incident_investigator.source_tools import (
 )
 from incident_investigator.source_tools.logs import LogLevel
 from incident_investigator.source_tools.period import LONGEST_PERIOD_HOURS, Period
+from incident_investigator.source_tools.tool_answer import MISSING_DATA_KEY, ToolAnswer
 from incident_investigator.source_tools.tool_server import ToolServer
 
 if TYPE_CHECKING:
@@ -106,53 +107,68 @@ def _add_tools(server: ToolServer, sources: Sources) -> None:
     )
 
     @read_only_tool
-    async def count_log_events(service: Service, start: _Start, end: _End = None) -> str:
+    async def count_log_events(service: Service, start: _Start, end: _End = None) -> CallToolResult:
         """Count each different log event of a service, with its level, most frequent first.
 
         Use it first, to see what is unusual without knowing what to search for.
         """
-        return await logs.count_log_events(sources.loki, service, _past_period(start, end))
+        answer = await logs.count_log_events(sources.loki, service, _past_period(start, end))
+        return _to_tool_result(answer)
 
     @read_only_tool
     async def search_logs(
         service: Service, start: _Start, end: _End = None, level: _Level = None, text: _Text = None
-    ) -> str:
+    ) -> CallToolResult:
         """Count the log lines of a service that match, and show the 10 oldest.
 
         Use it to see when a problem started and to get exact lines to quote.
         """
         period = _past_period(start, end)
-        return await logs.search_logs(sources.loki, service, period, level, text)
+        answer = await logs.search_logs(sources.loki, service, period, level, text)
+        return _to_tool_result(answer)
 
     @read_only_tool
-    async def get_request_metrics(service: Service, start: _Start, end: _End = None) -> str:
+    async def get_request_metrics(
+        service: Service, start: _Start, end: _End = None
+    ) -> CallToolResult:
         """Show how many requests a service handled, how many failed and how long they took.
 
         The period is split into at most 10 steps. Use it to see when failures or delays began.
         """
         period = _past_period(start, end)
-        return await metrics.get_request_metrics(sources.prometheus, service, period)
+        answer = await metrics.get_request_metrics(sources.prometheus, service, period)
+        return _to_tool_result(answer)
 
     @read_only_tool
-    async def list_deploys(start: _Start, end: _End = None) -> str:
+    async def list_deploys(start: _Start, end: _End = None) -> CallToolResult:
         """List the deploys of checkout and payments, newest first.
 
         Use it to see whether a problem began after a new version went live.
         """
         period = _past_period(start, end)
-        return await deploys.list_deploys(sources.deploys_connection_string, period)
+        answer = await deploys.list_deploys(sources.deploys_connection_string, period)
+        return _to_tool_result(answer)
 
     @read_only_tool
-    async def get_provider_status() -> str:
+    async def get_provider_status() -> CallToolResult:
         """Read what the payment provider's public status page says now.
 
         Use it when payments fail because of the provider. The page can be late or wrong.
         """
-        return await provider_status.get_provider_status(sources.provider)
+        answer = await provider_status.get_provider_status(sources.provider)
+        return _to_tool_result(answer)
 
 
 def _past_period(start: datetime, end: datetime | None) -> Period:
     return Period.from_arguments(start, end, now=datetime.now(UTC))
+
+
+def _to_tool_result(answer: ToolAnswer) -> CallToolResult:
+    """Send the missing data next to the text, so that the client need not read the wording."""
+    return CallToolResult(
+        content=[TextContent(type="text", text=answer.text)],
+        _meta={MISSING_DATA_KEY: list(answer.missing_data)},
+    )
 
 
 class _TokenCheck:

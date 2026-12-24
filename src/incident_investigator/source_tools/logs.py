@@ -14,6 +14,7 @@ from incident_investigator.source_tools.failures import checking
 from incident_investigator.source_tools.outside_text import clean_outside_text
 from incident_investigator.source_tools.period import EPOCH, Period, format_time
 from incident_investigator.source_tools.query_api import Answer, fetch_results
+from incident_investigator.source_tools.tool_answer import ToolAnswer
 
 if TYPE_CHECKING:
     import httpx2
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
 
 _MAX_LINES = 10
 _MAX_EVENTS = 20
+# A longer stretch without lines at either end of the period counts as missing data.
+_LONGEST_SILENCE = timedelta(minutes=1)
 
 _SOURCE = "the logs"
 _NO_EVENT_NAME = "(no event name, for example a line that is not JSON)"
@@ -37,19 +40,20 @@ class LogLevel(StrEnum):
     UNKNOWN = "unknown"
 
 
-async def count_log_events(loki: httpx2.AsyncClient, service: Service, period: Period) -> str:
+async def count_log_events(
+    loki: httpx2.AsyncClient, service: Service, period: Period
+) -> ToolAnswer:
     """Describe the different log events of a service, most frequent first."""
     logs = _ServiceLogs(loki, service, period)
     async with checking(_SOURCE):
         collected = await logs.summarize_collected()
         event_counts = await logs.count_events()
-    return "\n".join(
-        [
-            f"Log events of {service} from {period}",
-            _describe_collected(service, collected),
-            *_describe_events(event_counts),
-        ]
-    )
+    lines = [
+        f"Log events of {service} from {period}",
+        _describe_collected(service, collected),
+        *_describe_events(event_counts),
+    ]
+    return ToolAnswer("\n".join(lines), _describe_missing_data(service, period, collected))
 
 
 async def search_logs(
@@ -58,27 +62,47 @@ async def search_logs(
     period: Period,
     level: LogLevel | None,
     text: str | None,
-) -> str:
+) -> ToolAnswer:
     """Describe the lines that match, oldest first. The search text is not in the result."""
     level_wording = "" if level is None else f", level {level},"
     first_line = f"Log lines of {service}{level_wording} from {period}"
     logs = _ServiceLogs(loki, service, period)
     async with checking(_SOURCE):
         collected = await logs.summarize_collected()
+        missing_data = _describe_missing_data(service, period, collected)
         if collected is None:
-            return f"{first_line}\n{_describe_collected(service, collected)}"
+            nothing_collected = f"{first_line}\n{_describe_collected(service, collected)}"
+            return ToolAnswer(nothing_collected, missing_data)
         line_filter = _LineFilter(level, text)
         matching_count = await logs.count_lines(line_filter)
         oldest_lines = await logs.read_lines(line_filter, "forward", _MAX_LINES)
         unknown_level_count = await _count_left_out_unknown_level(logs, line_filter)
-    return "\n".join(
-        [
-            first_line,
-            _describe_collected(service, collected),
-            _describe_match_count(matching_count),
-            *_describe_unknown_level(unknown_level_count),
-            *(_describe_line(line) for line in oldest_lines),
-        ]
+    lines = [
+        first_line,
+        _describe_collected(service, collected),
+        _describe_match_count(matching_count),
+        *_describe_unknown_level(unknown_level_count),
+        *(_describe_line(line) for line in oldest_lines),
+    ]
+    return ToolAnswer("\n".join(lines), missing_data)
+
+
+def _describe_missing_data(
+    service: Service, period: Period, collected: _CollectedLines | None
+) -> tuple[str, ...]:
+    """Describe each stretch without lines that is too long to be normal.
+
+    Only the start and the end of the period are checked, not a silence between two lines.
+    """
+    if collected is None:
+        return (f"{service} logged nothing from {period}, or its logs were not collected.",)
+    before_first_line = Period(period.start, collected.first_at)
+    after_last_line = Period(collected.last_at, period.end)
+    return tuple(
+        f"No log line of {service} was collected from {silence}:"
+        " it logged nothing, or its logs were not collected."
+        for silence in (before_first_line, after_last_line)
+        if silence.end - silence.start > _LONGEST_SILENCE
     )
 
 

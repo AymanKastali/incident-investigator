@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel
 from incident_investigator.source_tools.failures import UnreadableAnswerError, checking
 from incident_investigator.source_tools.outside_text import clean_outside_text
 from incident_investigator.source_tools.period import format_time
+from incident_investigator.source_tools.tool_answer import ToolAnswer
 
 if TYPE_CHECKING:
     import httpx2
@@ -22,7 +23,7 @@ class _StatusPage(BaseModel):
     since: AwareDatetime | None
 
 
-async def get_provider_status(provider: httpx2.AsyncClient) -> str:
+async def get_provider_status(provider: httpx2.AsyncClient) -> ToolAnswer:
     """Describe what the status page says now."""
     async with checking("the provider's status page"):
         answer = await _read_answer(provider)
@@ -34,7 +35,7 @@ async def get_provider_status(provider: httpx2.AsyncClient) -> str:
     ]
     if page.since is not None:
         lines.append(f"Since: {format_time(page.since)}")
-    return "\n".join(lines)
+    return ToolAnswer("\n".join(lines))
 
 
 async def _read_answer(provider: httpx2.AsyncClient) -> bytes:
