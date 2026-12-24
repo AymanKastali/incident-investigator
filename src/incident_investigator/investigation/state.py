@@ -133,15 +133,20 @@ class Draft(_Frozen):
 
     cause: PossibleCause
     explanation: str
-    supporting_findings: list[str]
+    supporting_labels: list[str]
 
 
 class Conclusion(_Frozen):
-    """Accepted if it has a draft and no reason against it."""
+    """A draft, a reason against naming a cause, or both if the draft was refused."""
 
     draft: Draft | None = None
     inconclusive_reason: InconclusiveReason | None = None
     judge_reason: str | None = None
+
+    @property
+    def accepted_draft(self) -> Draft | None:
+        """The draft, unless there is a reason against it."""
+        return self.draft if self.inconclusive_reason is None else None
 
 
 class SourcedFinding(_Frozen):

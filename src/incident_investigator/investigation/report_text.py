@@ -2,7 +2,12 @@
 
 from typing import TYPE_CHECKING
 
-from incident_investigator.investigation.state import Category, InconclusiveReason, LikelyCause
+from incident_investigator.investigation.state import (
+    Category,
+    Inconclusive,
+    InconclusiveReason,
+    LikelyCause,
+)
 from incident_investigator.source_tools.period import format_time
 
 if TYPE_CHECKING:
@@ -10,7 +15,6 @@ if TYPE_CHECKING:
 
     from incident_investigator.investigation.state import (
         Alert,
-        Inconclusive,
         PossibleCause,
         Report,
         ReportedFinding,
@@ -60,7 +64,7 @@ def to_text(report: Report) -> str:
                 _list_findings("Other findings", report.other_findings),
             ]
             next_step = _NEXT_STEPS[likely_cause.cause.category]
-        case inconclusive:
+        case Inconclusive() as inconclusive:
             headline = _describe_inconclusive(inconclusive, report.gaps)
             findings = [_list_findings("Findings", report.other_findings)]
             next_step = _NEXT_STEP_WITHOUT_CAUSE

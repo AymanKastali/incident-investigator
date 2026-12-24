@@ -36,8 +36,8 @@ if TYPE_CHECKING:
     )
     from incident_investigator.investigation.workers import Dependencies
 
-_LONGEST_COMPARISON = 120
-_LONGEST_REASON = 200
+_LONGEST_COMPARISON_CHARACTERS = 120
+_LONGEST_REASON_CHARACTERS = 200
 
 _INSTRUCTIONS = f"""\
 You check the conclusion of an incident investigation in a shop before an engineer relies on it.
@@ -68,29 +68,43 @@ async def judge_conclusion(
 
     One that already has a reason is not judged. Raises no errors.
     """
-    draft = conclusion.draft
-    if draft is None or conclusion.inconclusive_reason is not None:
+    draft = conclusion.accepted_draft
+    if draft is None:
         return conclusion
-    all_findings = label_findings(results)
     try:
-        named_findings = {label: all_findings[label] for label in draft.supporting_findings}
-        evidence = await _read_evidence(dependencies.sessions, investigation_id, named_findings)
-        data = _describe_draft(evidence, draft, named_findings, alert)
-        schema = _verdict_schema(draft.supporting_findings)
-        verdict = await dependencies.model.ask(_INSTRUCTIONS, data, _VerdictAnswer, schema)
-        return _apply_verdict(verdict, draft)
+        return await _judge_draft(dependencies, investigation_id, alert, results, draft)
     except ModelFailedError:
         # Already logged by the call.
+        return _refuse(draft, InconclusiveReason.JUDGE_FAILED)
+    except _NotJudgedError as error:
+        logger.warning("draft not judged", reason=str(error))
         return _refuse(draft, InconclusiveReason.JUDGE_FAILED)
     except Exception:
         logger.exception("judge failed")
         return _refuse(draft, InconclusiveReason.JUDGE_FAILED)
 
 
+async def _judge_draft(
+    dependencies: Dependencies,
+    investigation_id: UUID,
+    alert: Alert,
+    results: Sequence[WorkerResult],
+    draft: Draft,
+) -> Conclusion:
+    all_findings = label_findings(results)
+    named_findings = {label: all_findings[label] for label in draft.supporting_labels}
+    evidence = await _read_evidence(dependencies.sessions, investigation_id, named_findings)
+    _refuse_if_too_long(evidence)
+    data = _describe_draft(evidence, draft, named_findings, alert)
+    schema = _verdict_schema(draft.supporting_labels)
+    verdict = await dependencies.model.ask(_INSTRUCTIONS, data, _VerdictAnswer, schema)
+    return _apply_verdict(verdict, draft)
+
+
 async def _read_evidence(
     sessions: Sessions, investigation_id: UUID, findings: Mapping[str, SourcedFinding]
 ) -> list[EvidenceText]:
-    """Return each cited piece once. Raises _NotJudgedError if the judge could not read it all."""
+    """Return each cited piece once. Raises _NotJudgedError if one does not exist."""
     pieces: dict[int, EvidenceText] = {}
     citations = [
         citation for sourced in findings.values() for citation in sourced.finding.citations
@@ -102,11 +116,14 @@ async def _read_evidence(
             raise _NotJudgedError(message)
         label = evidence_label(evidence.id)
         pieces[evidence.id] = EvidenceText(label, evidence.tool, evidence.content)
-    character_count = sum(len(piece.content) for piece in pieces.values())
+    return list(pieces.values())
+
+
+def _refuse_if_too_long(evidence: Sequence[EvidenceText]) -> None:
+    character_count = sum(len(piece.content) for piece in evidence)
     if character_count > EVIDENCE_BUDGET_CHARACTERS:
         message = "the cited evidence is too long for the model to read"
         raise _NotJudgedError(message)
-    return list(pieces.values())
 
 
 def _describe_draft(
@@ -127,7 +144,7 @@ def _describe_draft(
 
 class _JudgedFinding(BaseModel):
     finding: str
-    comparison: str = Field(max_length=_LONGEST_COMPARISON)
+    comparison: str = Field(max_length=_LONGEST_COMPARISON_CHARACTERS)
     supported: bool
 
 
@@ -135,7 +152,7 @@ class _JudgedFinding(BaseModel):
 # Each comparison comes before its verdict, so that the model compares before it decides.
 class _VerdictAnswer(BaseModel):
     findings: list[_JudgedFinding]
-    reason: str = Field(max_length=_LONGEST_REASON)
+    reason: str = Field(max_length=_LONGEST_REASON_CHARACTERS)
     cause_supported: bool
 
 
@@ -149,7 +166,7 @@ def _verdict_schema(labels: list[str]) -> dict[str, Any]:
 def _apply_verdict(verdict: _VerdictAnswer, draft: Draft) -> Conclusion:
     """Accept the draft only if every finding was judged and is true, and the cause is supported."""
     judged_labels = {judged.finding for judged in verdict.findings}
-    if judged_labels != set(draft.supporting_findings):
+    if judged_labels != set(draft.supporting_labels):
         message = "the judged findings are not the named ones"
         raise _NotJudgedError(message)
     false_findings = [judged for judged in verdict.findings if not judged.supported]

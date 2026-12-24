@@ -69,7 +69,7 @@ FULL_STATE = {
         for worker in Worker
     ],
     "conclusion": Conclusion(
-        draft=Draft(cause=CAUSE, explanation="e", supporting_findings=["F1"]),
+        draft=Draft(cause=CAUSE, explanation="e", supporting_labels=["F1"]),
         inconclusive_reason=InconclusiveReason.REJECTED_BY_JUDGE,
         judge_reason="f",
     ),

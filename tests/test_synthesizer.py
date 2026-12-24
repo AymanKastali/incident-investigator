@@ -77,7 +77,7 @@ def _raise(error):
 async def test_a_backed_cause_becomes_a_draft(draw):
     assert await draw(_draft()) == Conclusion(
         draft=Draft(
-            cause=PROVIDER_OUTAGE, explanation="It is down.", supporting_findings=["F1", "F2"]
+            cause=PROVIDER_OUTAGE, explanation="It is down.", supporting_labels=["F1", "F2"]
         )
     )
 
@@ -160,7 +160,7 @@ async def test_an_unknown_finding_is_an_invented_reference(draw):
 async def test_a_finding_named_twice_counts_once(draw):
     conclusion = await draw(_draft(findings=["F1", "F1"]))
 
-    assert conclusion.draft.supporting_findings == ["F1"]
+    assert conclusion.draft.supporting_labels == ["F1"]
     assert conclusion.inconclusive_reason is None
 
 

@@ -3,6 +3,7 @@
 from collections import Counter
 from typing import TYPE_CHECKING
 
+from incident_investigator.investigation.citations import with_single_spaces
 from incident_investigator.investigation.confidence import confidence_in
 from incident_investigator.investigation.state import (
     Inconclusive,
@@ -37,19 +38,21 @@ def build_report(
     ordered_results = _one_result_per_worker(results)
     findings = label_findings(ordered_results)
     supporting_labels = _supporting_labels(conclusion)
+    other_findings = [
+        _report_finding(finding)
+        for label, finding in findings.items()
+        if label not in supporting_labels
+    ]
+    workers_without_problems = [
+        result.worker for result in ordered_results if not result.findings and not result.gaps
+    ]
     return Report(
         investigation_id=investigation_id,
         alert=alert,
         outcome=_outcome(conclusion, findings, ordered_results),
-        other_findings=[
-            _report_finding(finding)
-            for label, finding in findings.items()
-            if label not in supporting_labels
-        ],
+        other_findings=other_findings,
         gaps=_report_gaps(ordered_results),
-        workers_without_problems=[
-            result.worker for result in ordered_results if not result.findings and not result.gaps
-        ],
+        workers_without_problems=workers_without_problems,
     )
 
 
@@ -63,10 +66,9 @@ def _one_result_per_worker(results: Sequence[WorkerResult]) -> list[WorkerResult
 
 
 def _supporting_labels(conclusion: Conclusion) -> list[str]:
-    """Return the findings that a cause rests on, so none if no cause was accepted."""
-    if conclusion.draft is None or conclusion.inconclusive_reason is not None:
-        return []
-    return conclusion.draft.supporting_findings
+    """Return the labels of the findings that a cause rests on, so none if none was accepted."""
+    draft = conclusion.accepted_draft
+    return [] if draft is None else draft.supporting_labels
 
 
 def _outcome(
@@ -74,23 +76,24 @@ def _outcome(
     findings: Mapping[str, SourcedFinding],
     results: Sequence[WorkerResult],
 ) -> LikelyCause | Inconclusive:
-    draft = conclusion.draft
-    if conclusion.inconclusive_reason is not None:
-        judge_reason = conclusion.judge_reason
-        return Inconclusive(
-            reason=conclusion.inconclusive_reason,
-            unconfirmed_cause=None if draft is None else draft.cause,
-            judge_reason=None if judge_reason is None else clean_outside_text(judge_reason),
-        )
-    if draft is None:
+    accepted_draft = conclusion.accepted_draft
+    if accepted_draft is not None:
+        return _likely_cause(accepted_draft, findings, results)
+    if conclusion.inconclusive_reason is None:
         raise InvalidStateError
-    return _likely_cause(draft, findings, results)
+    refused_draft = conclusion.draft
+    judge_reason = conclusion.judge_reason
+    return Inconclusive(
+        reason=conclusion.inconclusive_reason,
+        unconfirmed_cause=None if refused_draft is None else refused_draft.cause,
+        judge_reason=None if judge_reason is None else clean_outside_text(judge_reason),
+    )
 
 
 def _likely_cause(
     draft: Draft, findings: Mapping[str, SourcedFinding], results: Sequence[WorkerResult]
 ) -> LikelyCause:
-    supporting_findings = [findings[label] for label in draft.supporting_findings]
+    supporting_findings = [findings[label] for label in draft.supporting_labels]
     sources = {finding.worker for finding in supporting_findings}
     return LikelyCause(
         cause=draft.cause,
@@ -104,17 +107,16 @@ def _report_finding(sourced: SourcedFinding) -> ReportedFinding:
     return ReportedFinding(
         worker=sourced.worker,
         statement=clean_outside_text(sourced.finding.statement),
-        citations=[_with_single_spaces(citation) for citation in sourced.finding.citations],
+        citations=[_clean_citation(citation) for citation in sourced.finding.citations],
     )
 
 
-def _with_single_spaces(citation: Citation) -> Citation:
+def _clean_citation(citation: Citation) -> Citation:
     """Remove control characters that count as spaces.
 
     Nothing more, because the evidence is clean already, and cleaning a quote again can change it.
     """
-    quote = " ".join(citation.quote.split())
-    return citation.model_copy(update={"quote": quote})
+    return citation.model_copy(update={"quote": with_single_spaces(citation.quote)})
 
 
 def _report_gaps(results: Sequence[WorkerResult]) -> list[ReportedGap]:

@@ -40,7 +40,7 @@ EVIDENCE = "152 x error: provider did not respond"
 
 
 def _conclusion(labels=("F1", "F2"), explanation="It is down.", **reasons):
-    draft = Draft(cause=CAUSE, explanation=explanation, supporting_findings=list(labels))
+    draft = Draft(cause=CAUSE, explanation=explanation, supporting_labels=list(labels))
     return Conclusion(draft=draft, **reasons)
 
 
@@ -195,6 +195,25 @@ async def test_missing_evidence_is_a_failed_judge(judge, save, ollama):
 
     assert conclusion == JUDGE_FAILED
     assert ollama.bodies == []
+
+
+async def test_a_draft_that_cannot_be_judged_is_logged_without_a_traceback(judge, save, capsys):
+    configure_logging()
+
+    await judge(_verdict(), results=_results(await save("x" * 10_001), "E999999"))
+    await judge(
+        _verdict(), results=_results(await save("x" * 10_001)), conclusion=_conclusion(["F1"])
+    )
+    await judge(_verdict(_judged("F1")))
+
+    entries = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    warnings = [entry for entry in entries if entry["level"] == "warning"]
+    assert [(entry["event"], entry["reason"]) for entry in warnings] == [
+        ("draft not judged", "a cited piece of evidence does not exist"),
+        ("draft not judged", "the cited evidence is too long for the model to read"),
+        ("draft not judged", "the judged findings are not the named ones"),
+    ]
+    assert not any("exception" in entry for entry in entries)
 
 
 @pytest.mark.parametrize("reason", InconclusiveReason)

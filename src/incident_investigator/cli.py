@@ -35,9 +35,6 @@ if TYPE_CHECKING:
 
 SHUTDOWN_TIMEOUT_SECONDS = 5
 
-# Empty, so psycopg reads the standard PG* environment variables.
-CONNECTION_STRING_FROM_ENVIRONMENT = ""
-
 app = typer.Typer(no_args_is_help=True)
 logger = structlog.get_logger()
 
@@ -95,7 +92,7 @@ async def _serve_source_tools(
         httpx2.AsyncClient(base_url=prometheus_url) as prometheus,
         httpx2.AsyncClient(base_url=provider_url) as provider,
     ):
-        sources = Sources(loki, prometheus, provider, CONNECTION_STRING_FROM_ENVIRONMENT)
+        sources = Sources(loki, prometheus, provider, database.CONNECTION_STRING_FROM_ENVIRONMENT)
         server_config = uvicorn.Config(
             create_app(sources, token),
             host="0.0.0.0",  # noqa: S104 - reachable from the other containers; no port is published
@@ -205,7 +202,7 @@ async def _open_investigator(connections: _Connections) -> AsyncGenerator[Invest
     try:
         async with (
             create_http_client(connections.source_tools_token) as http,
-            open_checkpointer(CONNECTION_STRING_FROM_ENVIRONMENT) as checkpointer,
+            open_checkpointer(database.CONNECTION_STRING_FROM_ENVIRONMENT) as checkpointer,
         ):
             chat = create_chat_model(connections.ollama_url, connections.ollama_model)
             dependencies = Dependencies(

@@ -67,7 +67,7 @@ RESULTS = _results(
     logs_gaps=[LOGS_GAP],
     metrics_gaps=[METRICS_GAP],
 )
-DRAFT = Draft(cause=CAUSE, explanation="It is down.", supporting_findings=["F1", "F3"])
+DRAFT = Draft(cause=CAUSE, explanation="It is down.", supporting_labels=["F1", "F3"])
 
 
 def _build(conclusion, results=RESULTS):
@@ -78,7 +78,7 @@ def _build(conclusion, results=RESULTS):
     ("labels", "confidence"), [(["F1", "F3"], Confidence.HIGH), (["F3"], Confidence.MEDIUM)]
 )
 def test_an_accepted_draft_is_the_likely_cause(labels, confidence):
-    draft = DRAFT.model_copy(update={"supporting_findings": labels})
+    draft = DRAFT.model_copy(update={"supporting_labels": labels})
 
     report = _build(Conclusion(draft=draft))
 

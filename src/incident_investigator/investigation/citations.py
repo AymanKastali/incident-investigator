@@ -52,10 +52,10 @@ def is_quoted(quote: str, content: str) -> bool:
     A quote that starts or ends inside a word or a number does not count, because "0% failed"
     would be found in "100% failed".
     """
-    clean_quote = _with_single_spaces(quote).strip(_SPACES_AND_QUOTATION_MARKS)
+    clean_quote = with_single_spaces(quote).strip(_SPACES_AND_QUOTATION_MARKS)
     if len(clean_quote) < SHORTEST_QUOTE:
         return False
-    clean_content = _with_single_spaces(content)
+    clean_content = with_single_spaces(content)
     positions_inside_words = _positions_inside_words(clean_content)
     for start in _find_starts(clean_quote, clean_content):
         end = start + len(clean_quote)
@@ -66,7 +66,8 @@ def is_quoted(quote: str, content: str) -> bool:
     return False
 
 
-def _with_single_spaces(text: str) -> str:
+def with_single_spaces(text: str) -> str:
+    """Return the text with one space for each run of spaces, line breaks and the like."""
     return " ".join(text.split())
 
 

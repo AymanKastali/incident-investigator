@@ -7,6 +7,8 @@ from sqlalchemy import NullPool, create_engine, make_url
 
 # Names no host or user, so psycopg reads the standard PG* environment variables.
 DATABASE_URL_FROM_ENVIRONMENT = "postgresql+psycopg://"
+# The same for psycopg itself, which takes a connection string without a driver name.
+CONNECTION_STRING_FROM_ENVIRONMENT = ""
 
 
 def migrate(database_url: str) -> None:
