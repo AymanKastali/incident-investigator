@@ -2,7 +2,7 @@
 
 Multi-agent incident investigator built with LangGraph: a planner, parallel workers and a judge find the likely cause of an outage, even when a worker fails.
 
-**Status:** the foundation, the demo payment system, its monitoring, the source tools, and the planner and workers exist: a small shop under constant traffic whose payment provider can be broken on command, an alert that fires when orders fail, read-only tools that answer questions about it, and a planner with four parallel workers that return checked findings or say what they could not check. Nothing starts an investigation or writes a report yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
+**Status:** the foundation, the demo payment system, its monitoring, the source tools, and the investigation itself exist: a small shop under constant traffic whose payment provider can be broken on command, an alert that fires when orders fail, read-only tools that answer questions about it, and a command that investigates an alert and stores a report with a likely cause, its evidence and what could not be checked. An alert does not start an investigation by itself yet, and nothing is tried twice. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
 
 ## Prerequisites
 
@@ -98,6 +98,76 @@ The service `source-tools` gives the investigator its only view of the live syst
 A source that cannot be checked is an error that says so, never an empty answer. The service publishes no port, and every request needs `SOURCE_TOOLS_TOKEN`.
 
 **Secrets are removed by pattern, so some are missed.** Known formats are replaced with `[secret removed]` before a tool answers: values of fields named like password, passphrase, secret, token or API key (as JSON, `key=value` or `key: value`), passwords in URLs, `Authorization` and cookie headers, bearer tokens, JSON web tokens, private key blocks, and the keys of AWS, GitHub, Slack and Stripe. A secret in another format, or a private key printed over several log lines, is not recognized. A plain lower-case word after `token:` or `Bearer` is kept, because it usually says what went wrong, as in `invalid token: expired`.
+
+## Investigate an alert
+
+After `make up`:
+
+```bash
+make break-provider   # wait 90 seconds, until OrdersFailing fires
+make investigate ALERT=OrdersFailing SERVICE=checkout SUMMARY="100% of orders are failing" STARTED_AT=2026-12-24T10:02:30Z
+```
+
+`STARTED_AT` is optional and defaults to now. The report goes to standard output and the log to standard error. An inconclusive report is a success. Without a report, for example because PostgreSQL is down, the command fails.
+
+```
+planner -> logs, metrics, deploys, provider status -> synthesizer -> judge -> report
+```
+
+This is an unedited report from a real run during `make break-provider`:
+
+```text
+Likely cause: provider outage (provider). Confidence: high
+The payment provider is experiencing a major outage and is not responding to charge requests, causing the checkout service to fail orders.
+
+Alert: OrdersFailing, checkout, started 2026-12-24T10:02:30.925Z
+
+Evidence:
+- The payment provider failed to respond for the affected orders. (logs)
+  [E192] "130 x error: provider did not respond"
+  [E194] ""event": "provider did not respond""
+- The payment provider is currently experiencing a major outage. (provider status)
+  [E187] "Status: major_outage"
+- Charge requests are not being processed by the provider. (provider status)
+  [E187] "Message: Charge requests are not being processed."
+- The outage has been active since 2026-12-24T10:01:37.180Z. (provider status)
+  [E187] "Since: 2026-12-24T10:01:37.180Z"
+
+Other findings:
+- Checkout service recorded 130 failed orders during the incident window. (logs)
+  [E190] "130 x error: order failed"
+  [E193] "130 lines match; the 10 oldest follow"
+- The failures were caused by HTTPStatusError events in the checkout service. (logs)
+  [E193] ""error": "HTTPStatusError""
+  [E194] ""event": "provider did not respond""
+- The duration of the failed requests was approximately 2000ms. (logs)
+  [E193] ""duration_ms": 2011"
+  [E194] ""duration_ms": 2002"
+- The checkout service experienced a sudden increase in request failures starting at 10:01:12.665Z, with 73.5% of requests failing. (metrics)
+  [E189] "2026-12-24T10:01:12.665Z to 2026-12-24T10:02:43.969Z: 2.0 requests/s, 73.5% failed"
+- The payments service also saw a spike in failures at the same time, with 72.9% of requests failing. (metrics)
+  [E191] "2026-12-24T10:01:12.665Z to 2026-12-24T10:02:43.969Z: 2.0 requests/s, 72.9% failed"
+- Failed payment requests averaged 2004 ms in duration, indicating a potential timeout or backend issue. (metrics)
+  [E191] "average 2 ms when succeeded, 2004 ms when failed"
+- The status page indicates a known issue affecting the payment gateway. (provider status)
+  [E187] "Status: major_outage"
+
+Checked, no problem found: deploys
+
+Could not check:
+- 1 finding was dropped, because a citation in it failed the check (metrics)
+
+Next step: Confirm the outage with the provider before switching to another one.
+Investigation: cd4f588a-fd7c-4810-9733-dde7a7605e63
+```
+
+**What the report can and cannot be trusted for:**
+
+- Every quote was found word for word in the stored evidence, by code.
+- Every finding is in the report, also one that contradicts the cause, and so is everything that could not be checked.
+- Code sets the confidence from the sources behind the cause. High needs at least two sources that were fully checked. No model can raise it.
+- The judge is a model and **misses some wrong details**, mostly in times: in a small trial it called a finding with a wrong duration true 3 times out of 8. Compare a statement with the quote below it before you rely on it.
+- Accuracy has not been measured yet.
 
 ## Use another model
 

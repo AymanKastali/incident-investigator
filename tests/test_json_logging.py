@@ -1,5 +1,6 @@
 import json
 import logging
+import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -62,3 +63,14 @@ def test_entries_carry_what_was_bound_to_the_context(capsys, log):
         log()
 
     assert _read_single_entry(capsys)["step"] == "planner"
+
+
+@pytest.mark.parametrize("log", [_log_our_own, _log_from_a_library])
+def test_logs_can_go_to_another_output(capsys, log):
+    configure_logging(sys.stderr)
+
+    log()
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert json.loads(captured.err)["event"] == "it failed"
