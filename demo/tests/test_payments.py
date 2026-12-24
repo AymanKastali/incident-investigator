@@ -106,6 +106,19 @@ def test_rejects_an_invalid_amount(client, provider, invalid_amount):
 
     assert response.status_code == 422
     assert provider.requests == []
+    metrics = client.get("/metrics").text
+    assert 'payments_charge_duration_seconds_count{outcome="succeeded"} 0.0' in metrics
+    assert 'payments_charge_duration_seconds_count{outcome="failed"} 0.0' in metrics
+
+
+def test_counts_payments_by_outcome(client, provider):
+    client.post("/payments", json=_payment())
+    provider.answer = 500
+    client.post("/payments", json=_payment())
+
+    metrics = client.get("/metrics").text
+    assert 'payments_charge_duration_seconds_count{outcome="succeeded"} 1.0' in metrics
+    assert 'payments_charge_duration_seconds_count{outcome="failed"} 1.0' in metrics
 
 
 def test_health_does_not_call_the_provider(client, provider):

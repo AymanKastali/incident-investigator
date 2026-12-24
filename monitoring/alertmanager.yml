@@ -1,0 +1,6 @@
+route:
+  receiver: none
+
+receivers:
+  # Sends nothing. Task 7 in docs/PROGRESS.md replaces it with the investigator's webhook.
+  - name: none

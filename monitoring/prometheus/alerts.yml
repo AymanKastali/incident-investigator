@@ -1,0 +1,24 @@
+groups:
+  - name: demo
+    rules:
+      - alert: OrdersFailing
+        expr: |
+          sum(rate(checkout_order_duration_seconds_count{outcome="failed"}[30s]))
+            / sum(rate(checkout_order_duration_seconds_count[30s])) > 0.05
+        # Longer than the 30 seconds measured, so that a short burst does not fire it.
+        for: 45s
+        labels:
+          severity: critical
+          service: checkout
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of orders are failing."
+
+      # A stopped service reports no failures, so OrdersFailing alone would stay silent.
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: "{{ $labels.job }}"
+        annotations:
+          summary: "Prometheus cannot read {{ $labels.job }}."

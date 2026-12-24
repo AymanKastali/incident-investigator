@@ -82,7 +82,7 @@ Starting limits, to adjust after measuring: 5 minutes and 100,000 tokens per inv
 | Agents | Python 3.14, LangGraph, `qwen3.5:9b` on Ollama, MCP |
 | Service | FastAPI, Pydantic, httpx2, Typer, structlog |
 | Data | PostgreSQL, psycopg, SQLAlchemy, Alembic |
-| Monitoring | Prometheus, Alertmanager, Loki, Grafana |
+| Monitoring | Prometheus, Alertmanager, Loki, Alloy, Grafana, and a proxy that limits access to the Docker API |
 | Agent tracing | OpenTelemetry, Tempo, viewed in Grafana |
 | Quality | uv, Ruff, ty, pytest, Testcontainers |
 | Running it | Docker Compose, including Ollama with GPU access |

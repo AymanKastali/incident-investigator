@@ -9,6 +9,8 @@ from structlog.testing import capture_logs
 
 from payment_demo.checkout import create_app
 
+UNREACHABLE_DATABASE = "host=127.0.0.1 port=1 dbname=demo user=demo"
+
 
 class FakePayments:
     """Answers every payment with a status code or an error, and keeps what it was sent."""
@@ -109,6 +111,31 @@ def test_rejects_an_invalid_amount(client, database, payments, invalid_amount):
     assert response.status_code == 422
     assert _stored_orders(database) == []
     assert payments.requests == []
+    metrics = client.get("/metrics").text
+    assert 'checkout_order_duration_seconds_count{outcome="paid"} 0.0' in metrics
+    assert 'checkout_order_duration_seconds_count{outcome="failed"} 0.0' in metrics
+
+
+@pytest.mark.usefixtures("database")
+def test_counts_orders_by_outcome(client, payments):
+    client.post("/orders", json={"amount_cents": 500})
+    payments.answer = 502
+    client.post("/orders", json={"amount_cents": 500})
+
+    metrics = client.get("/metrics").text
+    assert 'checkout_order_duration_seconds_count{outcome="paid"} 1.0' in metrics
+    assert 'checkout_order_duration_seconds_count{outcome="failed"} 1.0' in metrics
+
+
+def test_counts_an_order_as_failed_when_the_database_is_down(payments):
+    app = create_app(UNREACHABLE_DATABASE, _payments_client(payments))
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/orders", json={"amount_cents": 500})
+
+        assert response.status_code == 500
+        metrics = client.get("/metrics").text
+        assert 'checkout_order_duration_seconds_count{outcome="paid"} 0.0' in metrics
+        assert 'checkout_order_duration_seconds_count{outcome="failed"} 1.0' in metrics
 
 
 def test_health_when_the_database_answers(client, payments):
@@ -117,8 +144,7 @@ def test_health_when_the_database_answers(client, payments):
 
 
 def test_health_when_the_database_is_down(payments):
-    unreachable = "host=127.0.0.1 port=1 dbname=demo user=demo"
-    with TestClient(create_app(unreachable, _payments_client(payments))) as client:
+    with TestClient(create_app(UNREACHABLE_DATABASE, _payments_client(payments))) as client:
         started = time.monotonic()
         response = client.get("/health")
 

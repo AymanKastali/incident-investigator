@@ -12,7 +12,7 @@ x-healthcheck-timing: &healthcheck-timing
   start_period: 30s
 
 # Docker never rotates logs by default, and the demo's traffic never stops.
-x-demo-logging: &demo-logging
+x-log-limit: &log-limit
   driver: json-file
   options:
     max-size: 10m
@@ -23,8 +23,18 @@ x-demo-service: &demo-service
   build: ./demo
   image: payment-demo:local
   init: true
-  logging: *demo-logging
+  logging: *log-limit
   restart: unless-stopped
+
+x-monitoring-service: &monitoring-service
+  <<: *hardening
+  logging: *log-limit
+  restart: unless-stopped
+  networks: [monitoring]
+
+# Alloy collects the logs of the containers with this label, and no others.
+x-collect-logs: &collect-logs
+  incident-investigator.collect-logs: "true"
 
 # The image has no curl.
 x-demo-http-healthcheck: &demo-http-healthcheck
@@ -101,7 +111,7 @@ services:
       <<: *healthcheck-timing
       # Over TCP: the temporary server of the first-run setup listens only on the socket.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "demo"]
-    logging: *demo-logging
+    logging: *log-limit
     restart: unless-stopped
 
   provider:
@@ -117,6 +127,7 @@ services:
   payments:
     <<: *demo-service
     command: payments
+    labels: *collect-logs
     environment:
       PROVIDER_URL: http://provider:8000
     healthcheck: *demo-http-healthcheck
@@ -124,6 +135,7 @@ services:
   checkout:
     <<: *demo-service
     command: checkout
+    labels: *collect-logs
     environment:
       PAYMENTS_URL: http://payments:8000
       PGHOST: demo-postgres
@@ -152,7 +164,138 @@ services:
       provider:
         condition: service_healthy
 
+  # The only service on both networks: it reads checkout and payments, and sends to Alertmanager.
+  prometheus:
+    <<: *monitoring-service
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    networks: [default, monitoring]
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "promtool", "check", "healthy"]
+
+  alertmanager:
+    <<: *monitoring-service
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      # Empty turns clustering off: there is only one Alertmanager.
+      - --cluster.listen-address=
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/healthy"]
+
+  # Access to the Docker socket amounts to root on the host, even when it is mounted read-only.
+  # So only this proxy gets it, and it allows just the reads that Alloy needs.
+  docker-proxy:
+    <<: *monitoring-service
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    # Root without capabilities, because the group that owns the socket differs between machines.
+    user: "0:0"
+    read_only: true
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=alloy
+      - -allowhealthcheck
+      - -allowHEAD=/_ping
+      - -allowGET=/v1\..{1,2}/(containers/json|containers/[a-f0-9]+/(json|logs)|networks)
+    networks: [docker-api]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "./healthcheck"]
+
+  loki:
+    <<: *monitoring-service
+    # The official image has nothing that can run a healthcheck.
+    build:
+      dockerfile_inline: |
+        FROM grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+        COPY --from=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d /bin/busybox /usr/bin/wget
+    image: loki-with-wget:local
+    command: -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./monitoring/loki.yml:/etc/loki/loki.yml:ro
+      - loki_data:/loki
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready"]
+
+  alloy:
+    <<: *monitoring-service
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    # The image runs as root by default.
+    user: alloy
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      # Not its default, loopback, because Prometheus reads its metrics.
+      - --server.http.listen-addr=0.0.0.0:12345
+    networks: [monitoring, docker-api]
+    volumes:
+      - ./monitoring/config.alloy:/etc/alloy/config.alloy:ro
+      # Remembers how far each log was read.
+      - alloy_data:/var/lib/alloy/data
+    healthcheck:
+      <<: *healthcheck-timing
+      # The image has no wget or curl.
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.0\r\n\r\n' >&3 && head -n 1 <&3 | grep -q ' 200 '
+    depends_on:
+      docker-proxy:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+
+  grafana:
+    <<: *monitoring-service
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    environment:
+      # Applied only when the volume is first created.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?add it to .env, see .env.example}
+      # Nothing calls out while running.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - grafana_data:/var/lib/grafana
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+
+networks:
+  # Loki and Alertmanager accept data without a login, so the demo must not reach them.
+  monitoring:
+  # The Docker API, for Alloy alone. Internal: nothing on it can reach the outside through it.
+  docker-api:
+    internal: true
+
 volumes:
   postgres_data:
   ollama_models:
   demo_postgres_data:
+  prometheus_data:
+  alertmanager_data:
+  loki_data:
+  alloy_data:
+  grafana_data:

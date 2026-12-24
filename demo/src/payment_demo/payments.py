@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from payment_demo.amounts import AmountCents
 from payment_demo.logs import milliseconds_since
+from payment_demo.metrics import RequestDurations
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -46,20 +47,28 @@ def create_app(provider: httpx2.AsyncClient) -> FastAPI:
         async with provider:
             yield
 
+    durations = RequestDurations(
+        "payments_charge_duration_seconds",
+        "Time to charge an order, by outcome.",
+        success="succeeded",
+        failure="failed",
+    )
     app = FastAPI(title="Payments", lifespan=close_provider_on_shutdown)
+    app.add_route("/metrics", durations.endpoint())
 
     @app.post("/payments")
     async def pay(payment: PaymentRequest) -> PaymentSucceeded:
-        started = time.perf_counter()
-        failure = await _charge(provider, payment)
-        order_logger = logger.bind(
-            order_id=str(payment.order_id), duration_ms=milliseconds_since(started)
-        )
-        if failure is not None:
-            order_logger.error(failure.reason, **failure.log_fields)
-            raise HTTPException(HTTPStatus.BAD_GATEWAY, "payment failed")
-        order_logger.info("payment succeeded")
-        return PaymentSucceeded()
+        with durations.measure():
+            started = time.perf_counter()
+            failure = await _charge(provider, payment)
+            order_logger = logger.bind(
+                order_id=str(payment.order_id), duration_ms=milliseconds_since(started)
+            )
+            if failure is not None:
+                order_logger.error(failure.reason, **failure.log_fields)
+                raise HTTPException(HTTPStatus.BAD_GATEWAY, "payment failed")
+            order_logger.info("payment succeeded")
+            return PaymentSucceeded()
 
     @app.get("/health")
     async def health() -> None:
