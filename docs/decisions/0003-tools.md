@@ -9,7 +9,7 @@ Date: 2026-12-23. Changed 2026-12-24: Tempo replaces Langfuse, httpx2 replaces h
 - **Tempo** to store agent traces: one container that receives OpenTelemetry directly, viewed in the Grafana we already run. Its local storage is meant for development, which fits a project that runs on a laptop.
 - **Alloy** to send container logs to Loki: Grafana's current collector. Promtail, the older one, reached end of life in March 2026.
 - **wollomatic/socket-proxy** between Alloy and Docker: access to the Docker socket amounts to root on the host, even when it is mounted read-only. The proxy allows only the few reads that Alloy needs.
-- **httpx2** for HTTP calls: the maintained continuation of httpx, by Pydantic. Starlette's test client, which FastAPI uses, now warns when it runs on httpx.
+- **httpx2** for HTTP calls: the maintained continuation of httpx, by Pydantic. Starlette's test client, which FastAPI uses, now warns when it runs on httpx. The original httpx is installed too, because `langchain-ollama` and `ollama` are built on it. Our code makes no request with it and imports it only to catch its errors.
 - **PostgreSQL** for data, saved progress and the queue: one investigation runs at a time, so a separate queue is not needed.
 
 **Left out:** Redis, Celery, Kafka, Kubernetes and a vector database (not needed); Langfuse (its LLM views are better than Grafana's, but it adds 7 containers); LangSmith (self-hosting needs an Enterprise plan); LiteLLM (LangChain already switches models); `langchain-mcp-adapters` (version 0.3.2 requires `mcp` below 2, and saving each result as evidence needs our own step around a call anyway); DeepEval (incidents have known answers, so our own code can score them).
@@ -21,6 +21,6 @@ Date: 2026-12-23. Changed 2026-12-24: Tempo replaces Langfuse, httpx2 replaces h
 - Loki keeps its data on one local disk. Losing 7 days of demo logs does no harm.
 - Nothing outside watches Prometheus. Its healthcheck shows a failure but sends nothing.
 
-**Not yet run:** PostgreSQL checkpoints. Task 5 tests these first. The monitoring containers and the MCP server run since 2026-12-24. Tempo follows in stage 2.
+**Not yet run:** Tempo, which follows in stage 2. PostgreSQL checkpoints, the monitoring containers and the MCP server run since 2026-12-24.
 
 **Similar projects, to credit in the README:** [HolmesGPT](https://github.com/HolmesGPT/holmesgpt), [OpenSRE](https://github.com/Tracer-Cloud/opensre) and [OpsPilot](https://github.com/seppam/opspilot), which is the closest. This project differs in its parallel workers, separate judge and visible worker failures.

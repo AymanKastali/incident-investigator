@@ -1,0 +1,377 @@
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta, timezone
+from uuid import uuid4
+
+import httpx
+import psycopg
+import pytest
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+from incident_investigator.investigation.checkpoints import STATE_TYPES, open_checkpointer
+from incident_investigator.investigation.investigator import (
+    InvestigationExistsError,
+    Investigator,
+    incident_period,
+)
+from incident_investigator.investigation.planner import PlanningFailedError
+from incident_investigator.investigation.source_client import CheckedAnswer, ToolFailedError
+from incident_investigator.investigation.state import (
+    Alert,
+    GapKind,
+    InvalidStateError,
+    Worker,
+    WorkerResult,
+)
+from incident_investigator.investigation.workers import Dependencies
+from incident_investigator.json_logging import configure_logging
+from incident_investigator.source_tools.period import Period
+
+pytestmark = pytest.mark.anyio
+
+ALERT = Alert(
+    name="CheckoutErrors",
+    service="checkout",
+    summary="More than 5% of orders fail",
+    started_at=datetime.now(UTC) - timedelta(minutes=5),
+)
+WORKER_OF_TOOL = {
+    "count_log_events": Worker.LOGS,
+    "search_logs": Worker.LOGS,
+    "get_request_metrics": Worker.METRICS,
+    "list_deploys": Worker.DEPLOYS,
+    "get_provider_status": Worker.PROVIDER_STATUS,
+}
+ANSWER = CheckedAnswer("provider did not respond", [])
+
+
+def _raise(error):
+    raise error
+
+
+@pytest.fixture
+def open_investigator(source_tools, sessions, ollama, connection_string):
+    """Open an investigator with its own checkpointer, as a new process would."""
+    ollama.answer_each_step()
+
+    @asynccontextmanager
+    async def open_one(checkpointer_context=None):
+        context = checkpointer_context or open_checkpointer(connection_string)
+        async with context as checkpointer:
+            dependencies = Dependencies(source_tools, sessions, ollama.language_model())
+            yield Investigator(dependencies, checkpointer)
+
+    return open_one
+
+
+async def _saved_bytes(connection_string):
+    """Return every value in the four checkpoint tables."""
+    saved = []
+    async with await psycopg.AsyncConnection.connect(connection_string) as connection:
+        for query in (
+            "SELECT * FROM checkpoints",
+            "SELECT * FROM checkpoint_blobs",
+            "SELECT * FROM checkpoint_writes",
+            "SELECT * FROM checkpoint_migrations",
+        ):
+            rows = await (await connection.execute(query)).fetchall()
+            saved += [
+                value if isinstance(value, bytes) else str(value).encode()
+                for row in rows
+                for value in row
+            ]
+    return b"\n".join(saved)
+
+
+async def _wait_for_saved_results(connection_string, count):
+    # Without the empty list that a run starts with.
+    query = """
+        SELECT count(*) FROM checkpoint_writes
+        WHERE channel = 'results' AND task_path NOT LIKE '%__start__'
+    """
+    async with (
+        asyncio.timeout(10),
+        await psycopg.AsyncConnection.connect(connection_string, autocommit=True) as connection,
+    ):
+        # The database cannot tell us, so this has to ask again and again.
+        while (await (await connection.execute(query)).fetchone()) != (count,):  # noqa: ASYNC110
+            await asyncio.sleep(0.02)
+
+
+def test_the_incident_period():
+    started_at = datetime(2026, 12, 24, 6, 15, tzinfo=UTC)
+    quarter = timedelta(minutes=15)
+    five_minutes_later = started_at + timedelta(minutes=5)
+
+    old_alert = incident_period(started_at, started_at + timedelta(hours=1))
+    new_alert = incident_period(started_at, five_minutes_later)
+
+    assert old_alert == Period(started_at - quarter, started_at + quarter)
+    assert new_alert == Period(started_at - quarter, five_minutes_later)
+
+
+def test_the_incident_period_is_in_utc():
+    two_hours_ahead = timezone(timedelta(hours=2))
+    started_at = datetime(2026, 12, 24, 8, 15, tzinfo=two_hours_ahead)
+
+    period = incident_period(started_at, started_at + timedelta(hours=1))
+
+    assert (period.start.tzinfo, period.end.tzinfo) == (UTC, UTC)
+    assert period.start == started_at - timedelta(minutes=15)
+
+
+async def test_a_run_returns_a_plan_and_four_results(open_investigator):
+    async with open_investigator() as investigator:
+        result = await investigator.start(uuid4(), ALERT)
+
+    assert result.plan.questions[Worker.LOGS] == "What do the logs show?"
+    assert sorted(result.results, key=lambda result: result.worker) == [
+        WorkerResult(worker=worker, findings=[], gaps=[]) for worker in sorted(Worker)
+    ]
+
+
+async def test_each_worker_gets_its_own_question(open_investigator, ollama):
+    async with open_investigator() as investigator:
+        await investigator.start(uuid4(), ALERT)
+
+    asked = {
+        body["messages"][1]["content"].rsplit("Question: ")[-1]: body["messages"][0]["content"]
+        for body in ollama.bodies
+    }
+    assert "You check the request metrics" in asked["What do the metrics show?"]
+    assert "You check the provider's status page" in asked["What does the provider say?"]
+
+
+async def test_the_workers_run_at_the_same_time(open_investigator, source_tools):
+    all_four_wait = asyncio.Barrier(4)
+    seen_workers = set()
+
+    async def answer(tool, _arguments):
+        worker = WORKER_OF_TOOL[tool]
+        if worker not in seen_workers:
+            seen_workers.add(worker)
+            async with asyncio.timeout(10):
+                await all_four_wait.wait()
+        return ANSWER
+
+    source_tools.answer = answer
+    async with open_investigator() as investigator:
+        result = await investigator.start(uuid4(), ALERT)
+
+    assert seen_workers == set(Worker)
+    assert not any(worker_result.gaps for worker_result in result.results)
+
+
+async def test_the_alert_is_cleaned_before_it_is_saved(
+    open_investigator, ollama, connection_string
+):
+    alert = Alert(
+        name="Checkout password=hunter2",
+        service="check\u200bout",
+        summary="orders\nfail " + "x" * 2000,
+        started_at=ALERT.started_at,
+    )
+    async with open_investigator() as investigator:
+        await investigator.start(uuid4(), alert)
+
+    prompts = json.dumps(ollama.bodies, ensure_ascii=False).encode()
+    for text in (prompts, await _saved_bytes(connection_string)):
+        assert b"Checkout password=[secret removed]" in text
+        assert b"orders fail xxx" in text
+        for original in ("hunter2", "\u200b", "x" * 500):
+            assert original.encode() not in text
+
+
+@pytest.mark.parametrize("failing_worker", Worker)
+async def test_one_failed_worker_keeps_the_others(open_investigator, source_tools, failing_worker):
+    def answer(tool, _arguments):
+        if WORKER_OF_TOOL[tool] is failing_worker:
+            message = "broken"
+            raise RuntimeError(message)
+        return ANSWER
+
+    source_tools.answer = answer
+    async with open_investigator() as investigator:
+        result = await investigator.start(uuid4(), ALERT)
+
+    gaps = {worker_result.worker: worker_result.gaps for worker_result in result.results}
+    (gap,) = gaps.pop(failing_worker)
+    assert gap.kind is GapKind.ANALYSIS_FAILED
+    assert list(gaps.values()) == [[], [], []]
+
+
+async def test_source_tools_down_ends_normally(open_investigator, source_tools):
+    source_tools.answer = lambda *_: _raise(ToolFailedError("source-tools could not be reached"))
+
+    async with open_investigator() as investigator:
+        result = await investigator.start(uuid4(), ALERT)
+
+    assert {worker_result.worker for worker_result in result.results} == set(Worker)
+    assert all(worker_result.gaps for worker_result in result.results)
+    assert not any(worker_result.findings for worker_result in result.results)
+
+
+async def test_model_down_after_planning_ends_normally(open_investigator, ollama):
+    def refuse(_body):
+        message = "refused"
+        raise httpx.ConnectError(message)
+
+    ollama.answer_each_step(searches=refuse, findings=refuse)
+
+    async with open_investigator() as investigator:
+        result = await investigator.start(uuid4(), ALERT)
+
+    assert {worker_result.worker for worker_result in result.results} == set(Worker)
+    assert all(worker_result.gaps for worker_result in result.results)
+    assert not any(worker_result.findings for worker_result in result.results)
+
+
+async def test_no_original_error_is_saved_when_the_planner_fails(
+    open_investigator, ollama, connection_string
+):
+    ollama.answer = lambda _body: _raise(RuntimeError("password=hunter2"))
+
+    async with open_investigator() as investigator:
+        with pytest.raises(PlanningFailedError):
+            await investigator.start(uuid4(), ALERT)
+
+    saved = await _saved_bytes(connection_string)
+    assert b"PlanningFailedError" in saved
+    assert b"hunter2" not in saved
+
+
+async def test_no_original_error_is_saved_when_a_worker_fails(
+    open_investigator, source_tools, connection_string
+):
+    source_tools.answer = lambda *_: _raise(RuntimeError("password=hunter2"))
+
+    async with open_investigator() as investigator:
+        await investigator.start(uuid4(), ALERT)
+
+    saved = await _saved_bytes(connection_string)
+    assert b"worker failed before it could finish" in saved
+    assert b"hunter2" not in saved
+
+
+async def test_a_failed_planner_fails_the_run(open_investigator, source_tools, ollama):
+    ollama.answer_each_step(plan="not JSON")
+
+    async with open_investigator() as investigator:
+        with pytest.raises(PlanningFailedError):
+            await investigator.start(uuid4(), ALERT)
+
+    assert source_tools.calls == []
+
+
+async def test_resuming_repeats_only_the_unfinished_worker(
+    open_investigator, source_tools, connection_string
+):
+    investigation_id = uuid4()
+
+    async def answer(tool, _arguments):
+        if tool == "list_deploys":
+            await asyncio.sleep(60)
+        return ANSWER
+
+    source_tools.answer = answer
+    async with open_investigator() as investigator:
+        running = asyncio.create_task(investigator.start(investigation_id, ALERT))
+        await _wait_for_saved_results(connection_string, 3)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    unfinished_calls = [call for call in source_tools.calls if call[0] == "list_deploys"]
+    source_tools.calls.clear()
+    source_tools.answer = lambda *_: ANSWER
+
+    async with open_investigator() as investigator:
+        result = await investigator.resume(investigation_id)
+
+    assert source_tools.calls == unfinished_calls
+    assert len(unfinished_calls) == 1
+    assert sorted(worker_result.worker for worker_result in result.results) == sorted(Worker)
+
+
+async def test_resuming_a_finished_run_changes_nothing(open_investigator, source_tools, ollama):
+    investigation_id = uuid4()
+    async with open_investigator() as investigator:
+        first_result = await investigator.start(investigation_id, ALERT)
+    source_tools.calls.clear()
+    ollama.bodies.clear()
+
+    async with open_investigator() as investigator:
+        assert await investigator.resume(investigation_id) == first_result
+
+    assert (source_tools.calls, ollama.bodies) == ([], [])
+
+
+async def test_an_unknown_investigation_cannot_be_resumed(open_investigator):
+    async with open_investigator() as investigator:
+        with pytest.raises(InvalidStateError):
+            await investigator.resume(uuid4())
+
+
+async def test_an_investigation_cannot_be_started_twice(open_investigator):
+    investigation_id = uuid4()
+    async with open_investigator() as investigator:
+        first_result = await investigator.start(investigation_id, ALERT)
+        with pytest.raises(InvestigationExistsError):
+            await investigator.start(investigation_id, ALERT)
+
+        assert await investigator.resume(investigation_id) == first_result
+
+
+async def test_a_type_that_is_not_allowed_stops_the_resume(open_investigator, connection_string):
+    investigation_id = uuid4()
+    async with open_investigator() as investigator:
+        await investigator.start(investigation_id, ALERT)
+    types_without_result = [allowed for allowed in STATE_TYPES if allowed is not WorkerResult]
+    strict_checkpointer = AsyncPostgresSaver.from_conn_string(
+        connection_string, serde=JsonPlusSerializer(allowed_msgpack_modules=types_without_result)
+    )
+
+    async with open_investigator(strict_checkpointer) as investigator:
+        with pytest.raises(InvalidStateError):
+            await investigator.resume(investigation_id)
+
+
+async def test_a_lost_database_fails_the_run(open_investigator, source_tools, connection_string):
+    async with open_checkpointer(connection_string) as checkpointer:
+
+        @asynccontextmanager
+        async def same_checkpointer():
+            yield checkpointer
+
+        async def answer(_tool, _arguments):
+            await checkpointer.conn.close()
+            return ANSWER
+
+        source_tools.answer = answer
+        async with open_investigator(same_checkpointer()) as investigator:
+            with pytest.raises(psycopg.OperationalError):
+                await investigator.start(uuid4(), ALERT)
+
+
+async def test_every_log_entry_names_its_investigation_and_step(open_investigator, capsys):
+    configure_logging()
+    investigation_ids = [uuid4(), uuid4()]
+
+    async with open_investigator() as investigator:
+        await asyncio.gather(
+            *[investigator.start(investigation_id, ALERT) for investigation_id in investigation_ids]
+        )
+
+    entries = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    for investigation_id in investigation_ids:
+        own_entries = [
+            entry for entry in entries if entry["investigation_id"] == str(investigation_id)
+        ]
+        assert sorted(
+            entry["step"] for entry in own_entries if entry["event"] == "worker finished"
+        ) == sorted(Worker)
+        assert [
+            entry["step"] for entry in own_entries if entry["event"] == "model call finished"
+        ].count("planner") == 1
+    assert all("step" in entry for entry in entries)

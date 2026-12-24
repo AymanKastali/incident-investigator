@@ -45,9 +45,10 @@ alert -> planner -> workers -> citation check -> synthesizer -> citation check -
 Rules:
 
 - Code stores the exact text a tool returned, after known secrets are removed, and gives it an ID. That text is the evidence, not the raw source. A citation is that ID plus an exact quote, ignoring spacing and surrounding quotation marks.
-- Each worker runs fixed queries first, then lets the model ask for more.
+- Each worker runs fixed queries first. The logs worker then lets the model ask for up to 2 more searches; the other sources have nothing more to ask.
+- The citation check of the findings runs inside each worker, before it returns.
 - Workers use a few typed, read-only tools that return small results. They never write raw queries.
-- The cause is a category from a fixed list plus the affected component, so accuracy can be scored.
+- The cause is a category from a fixed list plus the affected component, so accuracy can be scored. Categories: `provider_outage`, `bad_deploy`, `database_failure`, `service_down`, `traffic_spike`. Components: `checkout`, `payments`, `provider`, `database`.
 - Each category lists the sources needed to confirm it. If one is missing, code caps confidence at medium.
 
 ## Behaviour under failure

@@ -9,7 +9,7 @@ One line = one task = one PR, in build order. Details live in the
 - [x] 2. Demo payment system: checkout and payments services, database, fake provider with a status page, traffic generator, deploy history, a command that breaks the provider
 - [x] 3. Monitoring: Prometheus, Loki, Grafana and Alertmanager in Compose; a provider outage fires a real alert
 - [x] 4. Evidence and source tools: evidence storage with IDs and migrations, secret removal, read-only MCP server for logs, metrics, deploys and provider status
-- [ ] 5. Planner and workers: LangGraph graph with PostgreSQL checkpoints, parallel async workers returning findings or gaps, citation check
+- [x] 5. Planner and workers: LangGraph graph with PostgreSQL checkpoints, parallel async workers returning findings or gaps, citation check
 - [ ] 6. Synthesizer, judge and report: draft, second citation check, verdict, confidence cap, stored report, command-line run
 - [ ] 7. Webhook: token check, stored alert, background run one at a time, related alerts grouped by Alertmanager; the outage produces a report with no manual step
 

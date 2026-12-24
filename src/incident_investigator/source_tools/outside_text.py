@@ -1,4 +1,4 @@
-"""Cleans text that others wrote, such as log lines, before it enters a tool's result."""
+"""Cleans text that others wrote, such as log lines, before it is stored or shown to a model."""
 
 import unicodedata
 

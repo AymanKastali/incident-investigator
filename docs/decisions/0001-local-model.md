@@ -11,5 +11,7 @@ Date: 2026-12-23
 - Ollama runs in Docker Compose like everything else, so one command starts the project and its version is pinned. This needs the NVIDIA Container Toolkit and the native Docker Engine, both documented prerequisites. The model is downloaded once into a volume.
 - Model calls queue: four sent together took 14 seconds. Waiting in the queue must not count as a worker failure.
 - The context size must be set explicitly, because [Ollama defaults to 4k](https://github.com/ollama/ollama/blob/main/docs/context-length.mdx) on this hardware.
+- The model answers in a JSON schema that Ollama enforces, and never calls a tool itself. Our code makes every tool call. This avoids the bugs below.
 - Ollama has [open bugs](https://github.com/ollama/ollama/issues/16383) reading Qwen tool calls, so malformed answers are an expected failure.
+- Measured on 2026-12-24 in five runs during an outage: 0.5 to 29 seconds per call, and 51 to 65 seconds per run of planner and workers.
 - Its reasoning on real incidents is untested. If measured accuracy is too low, change the model.

@@ -2,7 +2,7 @@
 
 Multi-agent incident investigator built with LangGraph: a planner, parallel workers and a judge find the likely cause of an outage, even when a worker fails.
 
-**Status:** the foundation, the demo payment system, its monitoring and the source tools exist: a small shop under constant traffic whose payment provider can be broken on command, an alert that fires when orders fail, and read-only tools that answer questions about it. No agent is built yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
+**Status:** the foundation, the demo payment system, its monitoring, the source tools, and the planner and workers exist: a small shop under constant traffic whose payment provider can be broken on command, an alert that fires when orders fail, read-only tools that answer questions about it, and a planner with four parallel workers that return checked findings or say what they could not check. Nothing starts an investigation or writes a report yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
 
 ## Prerequisites
 
@@ -17,7 +17,7 @@ Multi-agent incident investigator built with LangGraph: a planner, parallel work
 ```bash
 make install   # dependencies and git hooks
 make check     # lockfiles, format, lint, Compose file, types, tests and alert rules; needs a running Docker Engine
-make up        # start every service, update the tables, and check the model runs on the GPU
+make up        # start every service, update the tables (LangGraph's checkpoints too), and check the model runs on the GPU
 ```
 
 The first `make up` downloads the model (6.6 GB) and writes random passwords to `.env`. Later starts reuse both.
