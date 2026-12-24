@@ -36,7 +36,8 @@ def create_app(outage: Outage, hold_seconds: float = 30) -> FastAPI:
 
     @app.post("/charges")
     async def charge(_request: ChargeRequest) -> ChargeAccepted:
-        if outage.started_at() is None:
+        is_operational = outage.started_at() is None
+        if is_operational:
             return ChargeAccepted()
         await asyncio.sleep(hold_seconds)
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "service unavailable")

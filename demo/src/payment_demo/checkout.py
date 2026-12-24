@@ -14,11 +14,12 @@ from pydantic import BaseModel
 
 from payment_demo.amounts import AmountCents
 from payment_demo.logs import milliseconds_since
-from payment_demo.orders import create_order, finish_order
+from payment_demo.orders import OrderOutcome, create_order, finish_order
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+# Shorter than the healthcheck timeout in compose.yaml, so /health can answer before it is cut off.
 DATABASE_TIMEOUT_SECONDS = 2
 
 logger = structlog.get_logger()
@@ -30,13 +31,13 @@ class OrderRequest(BaseModel):
 
 class PaidOrder(BaseModel):
     order_id: UUID
-    status: Literal["paid"] = "paid"
+    status: Literal[OrderOutcome.PAID] = OrderOutcome.PAID
 
 
-def create_app(conninfo: str, payments: httpx2.AsyncClient) -> FastAPI:
+def create_app(database_connection_string: str, payments: httpx2.AsyncClient) -> FastAPI:
     """Build the checkout API. It closes the payments client when it shuts down."""
     database = AsyncConnectionPool(
-        conninfo,
+        database_connection_string,
         open=False,
         timeout=DATABASE_TIMEOUT_SECONDS,
         check=AsyncConnectionPool.check_connection,
@@ -57,16 +58,20 @@ def create_app(conninfo: str, payments: httpx2.AsyncClient) -> FastAPI:
         async with database.connection() as connection:
             order_id = await create_order(connection, order.amount_cents)
 
-        payment_error = await _pay(payments, order_id, order.amount_cents)
-        status = "paid" if payment_error is None else "failed"
-        async with database.connection() as connection:
-            await finish_order(connection, order_id, status)
+        order_logger = logger.bind(order_id=str(order_id))
+        try:
+            await _pay(payments, order_id, order.amount_cents)
+        except httpx2.HTTPError as error:
+            await _store_outcome(database, order_id, OrderOutcome.FAILED)
+            order_logger.error(  # noqa: TRY400 - a traceback for each order would bury the log
+                "order failed",
+                error=type(error).__name__,
+                duration_ms=milliseconds_since(started),
+            )
+            raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "payment failed") from error
 
-        order_logger = logger.bind(order_id=str(order_id), duration_ms=milliseconds_since(started))
-        if payment_error is not None:
-            order_logger.error("order failed", error=type(payment_error).__name__)
-            raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "payment failed")
-        order_logger.info("order paid")
+        await _store_outcome(database, order_id, OrderOutcome.PAID)
+        order_logger.info("order paid", duration_ms=milliseconds_since(started))
         return PaidOrder(order_id=order_id)
 
     @app.get("/health")
@@ -82,14 +87,15 @@ def create_app(conninfo: str, payments: httpx2.AsyncClient) -> FastAPI:
     return app
 
 
-async def _pay(
-    payments: httpx2.AsyncClient, order_id: UUID, amount_cents: int
-) -> httpx2.HTTPError | None:
-    """Ask payments to charge an order, and return the error if that fails."""
+async def _pay(payments: httpx2.AsyncClient, order_id: UUID, amount_cents: int) -> None:
+    """Ask payments to charge an order. Raises httpx2.HTTPError if that fails."""
     payment = {"order_id": str(order_id), "amount_cents": amount_cents}
-    try:
-        response = await payments.post("/payments", json=payment)
-        response.raise_for_status()
-    except httpx2.HTTPError as error:
-        return error
-    return None
+    response = await payments.post("/payments", json=payment)
+    response.raise_for_status()
+
+
+async def _store_outcome(
+    database: AsyncConnectionPool, order_id: UUID, outcome: OrderOutcome
+) -> None:
+    async with database.connection() as connection:
+        await finish_order(connection, order_id, outcome)

@@ -10,10 +10,9 @@ import typer
 import uvicorn
 
 from payment_demo import checkout as checkout_service
+from payment_demo import deploys
 from payment_demo import payments as payments_service
 from payment_demo import provider as provider_service
-from payment_demo.deploys import DeployedService
-from payment_demo.deploys import record_deploy as store_deploy
 from payment_demo.logs import configure_logging
 from payment_demo.outage import Outage
 from payment_demo.traffic import send_orders
@@ -26,6 +25,10 @@ if TYPE_CHECKING:
 PROVIDER_TIMEOUT_SECONDS = 2
 PAYMENTS_TIMEOUT_SECONDS = 5
 CHECKOUT_TIMEOUT_SECONDS = 10
+
+# Must match the service URLs and the healthcheck in compose.yaml.
+HTTP_PORT = 8000
+SHUTDOWN_TIMEOUT_SECONDS = 5
 
 # Empty, so psycopg reads the standard PG* environment variables.
 DATABASE_FROM_ENVIRONMENT = ""
@@ -79,11 +82,11 @@ def restore_provider(outage_marker: OutageMarker) -> None:
 
 
 @app.command()
-def record_deploy(service: DeployedService, version: str) -> None:
+def record_deploy(service: deploys.DeployedService, version: str) -> None:
     """Add a deploy to the history. Nothing restarts."""
     with psycopg.connect(DATABASE_FROM_ENVIRONMENT) as connection:
         try:
-            store_deploy(connection, service, version)
+            deploys.record_deploy(connection, service, version)
         except ValueError as error:
             raise typer.BadParameter(str(error)) from error
 
@@ -93,10 +96,10 @@ def _serve(service: str, api: FastAPI) -> None:
     uvicorn.run(
         api,
         host="0.0.0.0",  # noqa: S104 - reachable from the other containers; no port is published
-        port=8000,
+        port=HTTP_PORT,
         log_config=None,
         access_log=False,
-        timeout_graceful_shutdown=5,
+        timeout_graceful_shutdown=SHUTDOWN_TIMEOUT_SECONDS,
     )
 
 

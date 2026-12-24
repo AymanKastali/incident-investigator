@@ -35,7 +35,7 @@ class ChargeFailure:
     """Why the provider did not accept a charge."""
 
     reason: str
-    details: dict[str, str | int] = field(default_factory=dict)
+    log_fields: dict[str, str | int] = field(default_factory=dict)
 
 
 def create_app(provider: httpx2.AsyncClient) -> FastAPI:
@@ -56,7 +56,7 @@ def create_app(provider: httpx2.AsyncClient) -> FastAPI:
             order_id=str(payment.order_id), duration_ms=milliseconds_since(started)
         )
         if failure is not None:
-            order_logger.error(failure.reason, **failure.details)
+            order_logger.error(failure.reason, **failure.log_fields)
             raise HTTPException(HTTPStatus.BAD_GATEWAY, "payment failed")
         order_logger.info("payment succeeded")
         return PaymentSucceeded()
@@ -69,12 +69,15 @@ def create_app(provider: httpx2.AsyncClient) -> FastAPI:
 
 
 async def _charge(provider: httpx2.AsyncClient, payment: PaymentRequest) -> ChargeFailure | None:
+    """Charge an order through the provider, and return the failure if there is one."""
     try:
         response = await provider.post("/charges", json=payment.model_dump(mode="json"))
     except httpx2.TimeoutException:
         return ChargeFailure("provider did not respond")
     except httpx2.TransportError as error:
         return ChargeFailure("provider could not be reached", {"error": type(error).__name__})
+    except httpx2.RequestError as error:
+        return ChargeFailure("provider answer could not be read", {"error": type(error).__name__})
     if not response.is_success:
         return ChargeFailure("provider returned an error", {"status_code": response.status_code})
     return None
