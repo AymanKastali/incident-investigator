@@ -2,7 +2,7 @@
 
 Multi-agent incident investigator built with LangGraph: a planner, parallel workers and a judge find the likely cause of an outage, even when a worker fails.
 
-**Status:** the foundation and the demo payment system exist: a small shop under constant traffic whose payment provider can be broken on command, next to a local model. No agent is built yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
+**Status:** the foundation, the demo payment system and its monitoring exist: a small shop under constant traffic whose payment provider can be broken on command, and an alert that fires when orders fail. No agent is built yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
 
 ## Prerequisites
 
@@ -10,22 +10,23 @@ Multi-agent incident investigator built with LangGraph: a planner, parallel work
 - NVIDIA driver and [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
 - Native Docker Engine with Compose. Docker Desktop cannot give containers the GPU on Linux.
 - [uv](https://docs.astral.sh/uv/) 0.14.0 and make
-- About 20 GB of free disk
+- About 25 GB of free disk
 
 ## Start
 
 ```bash
 make install   # dependencies and git hooks
-make check     # lockfiles, format, lint, Compose file, types and tests; needs a running Docker Engine
+make check     # lockfiles, format, lint, Compose file, types, tests and alert rules; needs a running Docker Engine
 make up        # start every service, and check the model runs on the GPU
 ```
 
-The first `make up` downloads the model (6.6 GB) and writes random database passwords to `.env`. Later starts reuse both.
+The first `make up` downloads the model (6.6 GB) and writes random passwords to `.env`. Later starts reuse both.
 
-If your `.env` is older than the demo payment system, `make up` stops and asks for `DEMO_POSTGRES_PASSWORD`. Add it once:
+If your `.env` is older than a service that needs a password, `make up` stops and names the missing one. Add it once:
 
 ```bash
 echo "DEMO_POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
+echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)" >> .env
 ```
 
 | Command | Does |
@@ -35,7 +36,7 @@ echo "DEMO_POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
 | `make logs` | Follows the service logs |
 | `make down` | Stops the services and keeps their data |
 
-No ports are published. To open the database, run `docker --context default compose exec postgres psql -U investigator`.
+Only Grafana publishes a port, on this machine alone: `127.0.0.1:3000`. To open the database, run `docker --context default compose exec postgres psql -U investigator`.
 
 ## The demo payment system
 
@@ -56,6 +57,22 @@ Traffic places 2 orders a second. During an outage the provider stops answering 
 | `make record-deploy SERVICE=payments VERSION=1.4.2` | Adds a deploy of `checkout` or `payments` to the deploy history. Nothing restarts |
 
 Orders pile up while the demo runs, about 170,000 a day. To start over, run `make down`, then `docker --context default volume rm incident-investigator_demo_postgres_data`.
+
+## Monitoring
+
+```
+checkout, payments --metrics--> prometheus --alerts--> alertmanager
+checkout, payments --logs--> docker-proxy --> alloy --> loki
+```
+
+| Alert | Fires when |
+|---|---|
+| `OrdersFailing` | More than 5% of orders fail, for 45 seconds |
+| `ServiceDown` | Prometheus cannot read checkout, payments or a monitoring service, for 1 minute |
+
+To look around, open <http://127.0.0.1:3000> and log in as `admin` with `GRAFANA_ADMIN_PASSWORD` from `.env`. **Explore** queries metrics and logs, for example `{service="payments"} | detected_level="error"`. **Alerting** shows the active alerts. Grafana keeps the password its volume was created with.
+
+The provider's own metrics and logs are never collected, because it plays a third party. Metrics and logs are kept for 7 days. Alerts are not sent anywhere yet.
 
 ## Use another model
 

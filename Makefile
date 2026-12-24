@@ -6,7 +6,7 @@ DATABASE_VOLUMES := incident-investigator_postgres_data incident-investigator_de
 # These need no password, so they still work when .env is lost.
 COMPOSE_WITHOUT_SECRETS := docker compose --env-file .env.example
 .DELETE_ON_ERROR:
-.PHONY: help install format lint typecheck test check build up down logs break-provider restore-provider record-deploy
+.PHONY: help install format lint typecheck test check-monitoring check build up down logs break-provider restore-provider record-deploy
 
 help: ## List every target
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-16s %s\n", $$1, $$2}'
@@ -36,14 +36,22 @@ test: ## Run the tests (needs a running Docker Engine)
 	uv run pytest
 	DOCKER_HOST=$$(docker context inspect $(DOCKER_CONTEXT) --format '{{.Endpoints.docker.Host}}') uv run --directory demo pytest
 
-check: lint typecheck test ## Everything the pre-push hook runs
+check-monitoring: ## Validate the monitoring configuration and test the alert rules
+	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
+	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml
+	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps loki -config.file=/etc/loki/loki.yml -verify-config
+	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps alloy validate /etc/alloy/config.alloy
+
+check: lint typecheck test check-monitoring ## Everything the pre-push hook runs
 
 build: ## Build the investigator image
 	docker build --tag incident-investigator:local .
 
 # Two steps, because "up --wait" reports failure when a one-shot service exits, even with code 0.
 up: .env ## Start the services, download the model if missing and check it runs on the GPU
-	docker compose up -d --build --wait postgres ollama demo-postgres provider payments checkout traffic
+	docker compose up -d --build --wait postgres ollama demo-postgres provider payments checkout traffic \
+		prometheus alertmanager docker-proxy loki alloy grafana
 	docker compose run --rm model-setup
 
 down: ## Stop the services (their data is kept)
@@ -70,4 +78,4 @@ record-deploy: ## Add a deploy to the demo's history: SERVICE=payments VERSION=1
 			exit 1; \
 		fi; \
 	done
-	@umask 077; uv run python -c "from secrets import token_hex; print('POSTGRES_PASSWORD=' + token_hex(24)); print('DEMO_POSTGRES_PASSWORD=' + token_hex(24))" > $@
+	@umask 077; uv run python -c "from secrets import token_hex; print('POSTGRES_PASSWORD=' + token_hex(24)); print('DEMO_POSTGRES_PASSWORD=' + token_hex(24)); print('GRAFANA_ADMIN_PASSWORD=' + token_hex(24))" > $@

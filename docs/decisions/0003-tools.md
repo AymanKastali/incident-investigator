@@ -1,17 +1,26 @@
 # 3. Choose common tools, and few of them
 
-Date: 2026-12-23. Changed 2026-12-24: Tempo replaces Langfuse, and httpx2 replaces httpx.
+Date: 2026-12-23. Changed 2026-12-24: Tempo replaces Langfuse, httpx2 replaces httpx, and Alloy and a Docker proxy join the monitoring tools.
 
 **Decision and reasons**
 
 - **LangGraph** for the agents: a project requirement, and widely used.
 - **MCP** for the source tools: the standard used by similar projects, with one read-only server as a clear boundary.
 - **Tempo** to store agent traces: one container that receives OpenTelemetry directly, viewed in the Grafana we already run. Its local storage is meant for development, which fits a project that runs on a laptop.
+- **Alloy** to send container logs to Loki: Grafana's current collector. Promtail, the older one, reached end of life in March 2026.
+- **wollomatic/socket-proxy** between Alloy and Docker: access to the Docker socket amounts to root on the host, even when it is mounted read-only. The proxy allows only the few reads that Alloy needs.
 - **httpx2** for HTTP calls: the maintained continuation of httpx, by Pydantic. Starlette's test client, which FastAPI uses, now warns when it runs on httpx.
 - **PostgreSQL** for data, saved progress and the queue: one investigation runs at a time, so a separate queue is not needed.
 
 **Left out:** Redis, Celery, Kafka, Kubernetes and a vector database (not needed); Langfuse (its LLM views are better than Grafana's, but it adds 7 containers); LangSmith (self-hosting needs an Enterprise plan); LiteLLM (LangChain already switches models); DeepEval (incidents have known answers, so our own code can score them).
 
-**Not yet run:** the MCP server, the monitoring containers and PostgreSQL checkpoints. Stage 1 tests these first. Tempo follows in stage 2.
+**Departures from best practice in the monitoring**
+
+- Passwords are environment variables, not secret files. The whole project does this; a task in [PROGRESS.md](../PROGRESS.md) moves them all.
+- The Docker proxy runs as root, because the group that owns the socket differs between machines. It has no capabilities.
+- Loki keeps its data on one local disk. Losing 7 days of demo logs does no harm.
+- Nothing outside watches Prometheus. Its healthcheck shows a failure but sends nothing.
+
+**Not yet run:** the MCP server and PostgreSQL checkpoints. Stage 1 tests these first. The monitoring containers run since 2026-12-24. Tempo follows in stage 2.
 
 **Similar projects, to credit in the README:** [HolmesGPT](https://github.com/HolmesGPT/holmesgpt), [OpenSRE](https://github.com/Tracer-Cloud/opensre) and [OpsPilot](https://github.com/seppam/opspilot), which is the closest. This project differs in its parallel workers, separate judge and visible worker failures.

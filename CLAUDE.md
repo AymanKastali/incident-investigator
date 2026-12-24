@@ -15,8 +15,8 @@ standards. **Never confidently wrong, never silent about a gap** is the top prio
 
 - `make install`: dependencies from the lockfile, and the git hooks
 - `make format`: format and fix lint findings
-- `make check`: lockfiles, format, lint, Compose file, types and tests, for the investigator and the
-  demo. Needs a running Docker Engine. The pre-push hook calls it
+- `make check`: lockfiles, format, lint, Compose file, types, tests, monitoring configuration and
+  alert rules, for the investigator and the demo. Needs a running Docker Engine. The pre-push hook calls it
 - `make build`: the investigator image
 - `make up`: start the services, download the model if missing, check it runs on the GPU
 - `make down`: stop the services and keep their data
@@ -85,6 +85,8 @@ If a task turns out too big or too small for one PR, propose a new split before 
 - The model needs about 6.5 of the GPU's 8 GB, so it can't share it with a model loaded by the
   laptop's own Ollama. Check `ollama ps` when the model is slow or fails to load.
 - Set Ollama's context size explicitly (8,192); it defaults to 4k on this hardware.
+- `docker compose up` does not notice a changed file under `monitoring/`. Recreate the service:
+  `docker --context default compose up -d --force-recreate prometheus`.
 - Malformed tool calls from Qwen are an expected failure: retry, then return a gap.
 - Injected worker failures are triggered from the command line only, never through the webhook.
 - Ollama falls back to the CPU silently and still reports healthy; `make up` fails when it does.

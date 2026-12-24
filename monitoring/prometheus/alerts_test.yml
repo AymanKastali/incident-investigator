@@ -1,0 +1,93 @@
+rule_files: [alerts.yml]
+
+evaluation_interval: 5s
+
+# Checkout gets 10 orders per interval, as the demo's traffic sends, unless a test says otherwise.
+tests:
+  - name: No failures
+    interval: 5s
+    input_series:
+      - series: checkout_order_duration_seconds_count{outcome="paid"}
+        values: 0+10x60
+      - series: checkout_order_duration_seconds_count{outcome="failed"}
+        values: 0x60
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="OrdersFailing"}[5m])
+        eval_time: 5m
+
+  - name: 4% of 100 orders per interval fail
+    interval: 5s
+    input_series:
+      - series: checkout_order_duration_seconds_count{outcome="paid"}
+        values: 0+96x60
+      - series: checkout_order_duration_seconds_count{outcome="failed"}
+        values: 0+4x60
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="OrdersFailing"}[5m])
+        eval_time: 5m
+
+  - name: Every order fails for 10 seconds, starting after 1 minute
+    interval: 5s
+    input_series:
+      - series: checkout_order_duration_seconds_count{outcome="paid"}
+        values: 0+10x12 120x1 130+10x20
+      - series: checkout_order_duration_seconds_count{outcome="failed"}
+        values: 0x12 10 20x21
+    promql_expr_test:
+      # Pending proves that the burst was noticed.
+      - expr: count(ALERTS{alertname="OrdersFailing", alertstate="pending"})
+        eval_time: 75s
+        exp_samples:
+          - value: 1
+      # Covers every evaluation from the start of the burst until 90 seconds after it.
+      - expr: count_over_time(ALERTS{alertname="OrdersFailing", alertstate="firing"}[100s])
+        eval_time: 160s
+
+  - name: Every order fails for 2 minutes, starting after 1 minute
+    interval: 5s
+    input_series:
+      - series: checkout_order_duration_seconds_count{outcome="paid"}
+        values: 0+10x12 120x23 130+10x20
+      - series: checkout_order_duration_seconds_count{outcome="failed"}
+        values: 0x12 10+10x23 240x20
+    alert_rule_test:
+      - alertname: OrdersFailing
+        eval_time: 125s
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: checkout
+            exp_annotations:
+              summary: 100% of orders are failing.
+      - alertname: OrdersFailing
+        eval_time: 240s
+
+  - name: No orders
+    interval: 5s
+    input_series:
+      - series: checkout_order_duration_seconds_count{outcome="paid"}
+        values: 0x60
+      - series: checkout_order_duration_seconds_count{outcome="failed"}
+        values: 0x60
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="OrdersFailing"}[5m])
+        eval_time: 5m
+
+  - name: Loki stops after 1 minute
+    interval: 5s
+    input_series:
+      - series: up{job="loki", instance="loki:3100"}
+        values: 1x11 0x20
+    alert_rule_test:
+      - alertname: ServiceDown
+        eval_time: 90s
+      - alertname: ServiceDown
+        eval_time: 130s
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: loki
+              job: loki
+              instance: loki:3100
+            exp_annotations:
+              summary: Prometheus cannot read loki.
