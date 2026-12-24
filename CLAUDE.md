@@ -15,11 +15,14 @@ standards. **Never confidently wrong, never silent about a gap** is the top prio
 
 - `make install`: dependencies from the lockfile, and the git hooks
 - `make format`: format and fix lint findings
-- `make check`: lockfile, format, lint, Compose file, types and tests. The pre-push hook calls it
+- `make check`: lockfiles, format, lint, Compose file, types and tests, for the investigator and the
+  demo. Needs a running Docker Engine. The pre-push hook calls it
 - `make build`: the investigator image
 - `make up`: start the services, download the model if missing, check it runs on the GPU
 - `make down`: stop the services and keep their data
 - `make logs`: follow the service logs
+- `make break-provider`, `make restore-provider`: start and end an outage of the demo's provider
+- `make record-deploy SERVICE=payments VERSION=1.4.2`: add a deploy to the demo's history
 
 ## Task workflow (required, every task)
 
@@ -77,6 +80,8 @@ If a task turns out too big or too small for one PR, propose a new split before 
 - Model calls queue on the local GPU. Time spent queueing must not count as a worker failure.
 - Use the native Docker Engine (context `default`), never Docker Desktop, which can't give
   containers the GPU on Linux. For raw `docker` commands use `--context default`.
+- Testcontainers ignores `DOCKER_CONTEXT` and reads `DOCKER_HOST`. `make test` sets it; a bare
+  `uv run --directory demo pytest` can pick Docker Desktop.
 - The model needs about 6.5 of the GPU's 8 GB, so it can't share it with a model loaded by the
   laptop's own Ollama. Check `ollama ps` when the model is slow or fails to load.
 - Set Ollama's context size explicitly (8,192); it defaults to 4k on this hardware.

@@ -41,7 +41,7 @@ known-first-party = ["incident_investigator"]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = [
+"**/tests/**" = [
     "S101",    # pytest asserts
     "S603",    # tests run our own script
     "PLR2004", # literal values are the point of a test

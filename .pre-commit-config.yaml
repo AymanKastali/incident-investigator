@@ -37,7 +37,13 @@ repos:
         name: uv.lock matches pyproject.toml
         entry: uv lock --check
         language: system
-        files: (pyproject\.toml|uv\.lock)$
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+      - id: demo-uv-lock-check
+        name: demo/uv.lock matches demo/pyproject.toml
+        entry: uv lock --check --directory demo
+        language: system
+        files: ^demo/(pyproject\.toml|uv\.lock)$
         pass_filenames: false
       - id: make-check
         name: make check (full gate)
