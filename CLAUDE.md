@@ -19,7 +19,8 @@ standards. **Never confidently wrong, never silent about a gap** is the top prio
   alert rules, for the investigator and the demo. Needs a running Docker Engine: both test suites
   start containers. The pre-push hook calls it
 - `make build`: the investigator image
-- `make up`: start the services, create or update the investigator's tables, download the model if
+- `make up`: start the services, create or update the investigator's tables (LangGraph's checkpoint
+  tables too), download the model if
   missing, check it runs on the GPU
 - `make down`: stop the services and keep their data
 - `make logs`: follow the service logs
@@ -77,7 +78,11 @@ If a task turns out too big or too small for one PR, propose a new split before 
 
 ## Gotchas
 
-- Workers must be async: LangGraph node timeouts require it.
+- Workers must be async, so that they run at the same time and a call can be stopped at its limit. No
+  LangGraph node timeout or `error_handler`: the first counts time spent queueing, the second runs
+  after LangGraph has saved the original error, passwords included.
+- A type used in the graph's state must be in `STATE_TYPES` (`investigation/checkpoints.py`), or a
+  checkpoint returns it as a plain `dict`.
 - Resumed steps can run twice, so saving results must be safe to repeat.
 - Model calls queue on the local GPU. Time spent queueing must not count as a worker failure.
 - Use the native Docker Engine (context `default`), never Docker Desktop, which can't give

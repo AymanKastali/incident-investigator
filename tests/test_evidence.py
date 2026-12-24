@@ -1,20 +1,12 @@
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from incident_investigator.evidence import find_evidence, save_evidence
 
 pytestmark = pytest.mark.anyio
 
 INVESTIGATION = uuid4()
-
-
-@pytest.fixture
-async def sessions(migrated_database_url):
-    engine = create_async_engine(migrated_database_url)
-    yield async_sessionmaker(engine)
-    await engine.dispose()
 
 
 async def test_saved_text_comes_back_unchanged(sessions):

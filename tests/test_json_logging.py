@@ -45,10 +45,20 @@ def test_exceptions_stay_on_one_line(capsys):
     assert "Traceback" in _read_single_entry(capsys)["exception"]
 
 
-@pytest.mark.parametrize("library", ["httpx2", "mcp.server.mcpserver.server"])
+@pytest.mark.parametrize("library", ["httpx", "httpx2", "mcp.server.mcpserver.server"])
 def test_library_logs_of_every_request_are_silenced(capsys, library):
     configure_logging()
 
     logging.getLogger(library).info("x")
 
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("log", [_log_our_own, _log_from_a_library])
+def test_entries_carry_what_was_bound_to_the_context(capsys, log):
+    configure_logging()
+
+    with structlog.contextvars.bound_contextvars(step="planner"):
+        log()
+
+    assert _read_single_entry(capsys)["step"] == "planner"

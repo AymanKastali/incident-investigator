@@ -10,6 +10,8 @@ from structlog.stdlib import ProcessorFormatter
 def configure_logging() -> None:
     """Write every log entry, the libraries' included, as one line of JSON on standard output."""
     shared_processors = [
+        # Adds what a step has bound, such as its investigation.
+        structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         # Not dict_tracebacks, which would also log local variables.
@@ -31,6 +33,7 @@ def configure_logging() -> None:
     handler.setFormatter(json_formatter)
     logging.basicConfig(handlers=[handler], level=logging.INFO, force=True)
 
-    # At INFO, httpx2 logs addresses with the query in them, and mcp repeats each failed tool call.
-    for library in ("httpx2", "mcp"):
+    # At INFO, httpx and httpx2 log addresses with the query in them, and mcp repeats each failed
+    # tool call.
+    for library in ("httpx", "httpx2", "mcp"):
         logging.getLogger(library).setLevel(logging.WARNING)
