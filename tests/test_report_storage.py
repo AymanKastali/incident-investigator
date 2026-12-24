@@ -36,7 +36,7 @@ LIKELY_CAUSE = LikelyCause(
     supporting_findings=[FINDING],
 )
 INCONCLUSIVE = Inconclusive(
-    reason=InconclusiveReason.REJECTED_BY_JUDGE, unconfirmed_cause=CAUSE, judge_reason="No."
+    reason=InconclusiveReason.CAUSE_REJECTED_BY_JUDGE, unconfirmed_cause=CAUSE, judge_reason="No."
 )
 
 

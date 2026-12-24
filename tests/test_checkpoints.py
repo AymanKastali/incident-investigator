@@ -45,7 +45,7 @@ OUTCOMES = [
         supporting_findings=[REPORTED_FINDING],
     ),
     Inconclusive(
-        reason=InconclusiveReason.REJECTED_BY_JUDGE, unconfirmed_cause=CAUSE, judge_reason="f"
+        reason=InconclusiveReason.CAUSE_REJECTED_BY_JUDGE, unconfirmed_cause=CAUSE, judge_reason="f"
     ),
 ]
 FULL_STATE = {
@@ -70,7 +70,7 @@ FULL_STATE = {
     ],
     "conclusion": Conclusion(
         draft=Draft(cause=CAUSE, explanation="e", supporting_labels=["F1"]),
-        inconclusive_reason=InconclusiveReason.REJECTED_BY_JUDGE,
+        inconclusive_reason=InconclusiveReason.CAUSE_REJECTED_BY_JUDGE,
         judge_reason="f",
     ),
 }

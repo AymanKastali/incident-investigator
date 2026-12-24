@@ -53,12 +53,14 @@ Both prompts define each category in one line. Without that, the model called a 
 
 ## Judge
 
-It gets the full text of all evidence that the named findings cite, then the draft, then the alert. It returns, for each named finding, a short comparison and whether the finding is true, and then a reason and whether the evidence shows this cause.
+It gets the full text of all evidence that the named findings cite, then everything that could not be checked, the draft and the alert. It returns, for each named finding, a short comparison and whether the finding is true, and then a reason and whether the evidence shows this cause.
 
 **Code accepts the draft only if** every named finding was judged, all of them are true, and the cause is supported. Anything else makes the report inconclusive.
 
 - The comparison comes before the verdict in the schema, so that the model compares before it decides.
-- A finding is false if a number, time, order of events or name in it is wrong. It is not false because another quote would be better.
+- A finding is false if a number, time, order of events or name in it is wrong, or if the evidence does not show what it states. It is not false because it uses other words for the same thing or because another quote would be better.
+- It sees the gaps, because `service_down` means that monitoring could not read the service, and only a gap shows that.
+- It is told that something before the failures did not necessarily cause them. Without this, one version blamed a harmless deploy.
 - The evidence has the same 10,000-character budget as a worker's prompt. If it does not fit, the draft is not judged and the report is inconclusive, because the judge must never approve what it could not read.
 - An `inconclusive` draft is not judged. It claims nothing. Neither is one that fails rule 1 below.
 
@@ -106,11 +108,11 @@ The provider's status page only says what is true now. An investigation after th
 
 - **Every finding and every gap is in every report.** A finding that contradicts the cause can be seen.
 - **"Checked, no problem found"** lists the workers that returned neither findings nor gaps. It does not say that nothing happened: a deploy that the worker labelled `normal` is not shown.
-- **An inconclusive report gives its reason first.** If a draft was refused, it says "Considered, not confirmed" with the cause. If the judge refused it, it also says why: the comparison for the first finding it called false, or else its reason. The reason is about the cause and can sound like approval while a finding is false. The explanation of a draft that nobody confirmed is only in the checkpoint, because it argues for that cause.
+- **An inconclusive report gives its reason first.** If a draft was refused, it says "Considered, not confirmed" with the cause. If the judge refused it, it says which of the two checks failed, a finding or the cause, and why: the comparison for the first finding it called false, or else its reason. The explanation of a draft that nobody confirmed is only in the checkpoint, because it argues for that cause.
 - **The next step is a fixed sentence per category**, and one for inconclusive reports that points to the findings and gaps. A model that has read untrusted logs must not tell an engineer what to do.
 - **Texts that a model wrote** (statements, explanation, the judge's reason) and the gaps go through the same cleaning as log lines. Otherwise a control character could reach the terminal. **Quotes only get single spaces**, which removes the control characters that can still be in one. They are already cleaned text from the evidence, and cleaning them again can change them, so that they are no longer found in it.
 
-The reasons for an inconclusive report are a fixed list, so that task 13 can count them: `no_findings`, `no_cause_found`, `synthesizer_failed`, `invented_reference`, `not_backed_by_needed_source`, `rejected_by_judge`, `judge_failed`.
+The reasons for an inconclusive report are a fixed list, so that task 13 can count them: `no_findings`, `no_cause_found`, `synthesizer_failed`, `invented_reference`, `not_backed_by_needed_source`, `finding_rejected_by_judge`, `cause_rejected_by_judge`, `judge_failed`.
 
 ### Storage
 
@@ -264,6 +266,22 @@ On 2026-12-24, with the acceptance runs above, on the running stack with `qwen3.
 
 **Tokens in item 3:** the synthesizer read 1,106 to 1,441 and wrote 66 to 71; the judge read 866 to 4,130 and wrote 224 to 273. The largest prompt of any call was 4,135 and the largest answer 990.
 
-**The judge refuses many correct causes.** It gives safe reports, but an engineer often gets "inconclusive" in a real outage until task 9 lets the judge ask for more work.
+**The first judge refused many correct causes**, 4 of the 12 provider outages above, each time over one finding while it called the cause supported. Its reasons were often cut in the middle of a sentence. In item 6 the reason said that the findings were supported, although the judge had refused the cause.
 
-**The judge's reason can be hard to use.** It is cut at 120 characters when it is about a finding. In item 6 the reason said that the findings were supported, although the judge had refused the cause.
+## The judge, changed after these runs
+
+The table above was measured with the first judge. The new one sees the gaps, accepts other words for the same thing, must not take "before" for "because", and answers in short sentences. The report now says whether a finding or the cause was refused. Both judges got the same saved drafts:
+
+| Judged again on 2026-12-24 | First judge | New judge |
+|---|---|---|
+| 12 correct drafts, all `provider_outage` | 8 accepted | 10 accepted |
+| `service_down` of a stopped `payments` | Refused | Refused |
+| 21 drafts with a planted wrong cause | All refused | All refused |
+| 17 drafts with a planted wrong time, number or statement | All refused | All refused |
+| 15 more that blame a harmless deploy | All refused | All refused |
+
+Two live investigations of a new outage, with the final code, both named the provider at high confidence, in 66 and 61 seconds.
+
+A version in between, without the sentence about "before", accepted 11 of the 12 correct drafts, and **blamed a harmless deploy** in 1 of the 38 planted ones. That is why the sentence is there.
+
+**What is left:** two correct causes are still refused because of the words "known issue" in a finding, and a stopped service still ends as inconclusive. Task 9 lets the judge ask for more work. The new instructions were chosen with these same drafts, so other incidents can give other numbers.

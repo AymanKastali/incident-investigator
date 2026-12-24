@@ -108,7 +108,7 @@ Investigation: 63b2b6c0-fd15-4034-9393-8afa74a79e67"""
 
 def test_refused_by_the_judge():
     outcome = Inconclusive(
-        reason=InconclusiveReason.REJECTED_BY_JUDGE,
+        reason=InconclusiveReason.CAUSE_REJECTED_BY_JUDGE,
         unconfirmed_cause=CAUSE,
         judge_reason="It is only a symptom.",
     )
@@ -117,7 +117,7 @@ def test_refused_by_the_judge():
     assert (
         _text(outcome, [METRICS_FINDING], without_problems=without_problems)
         == """\
-Inconclusive: The judge did not accept the conclusion.
+Inconclusive: The judge found that the evidence does not show this cause.
 Considered, not confirmed: provider outage (provider)
 The judge's reason: It is only a symptom.
 
@@ -181,6 +181,10 @@ Investigation: 63b2b6c0-fd15-4034-9393-8afa74a79e67"""
         (
             InconclusiveReason.NOT_BACKED_BY_NEEDED_SOURCE,
             "The evidence needed to confirm this cause is missing.",
+        ),
+        (
+            InconclusiveReason.FINDING_REJECTED_BY_JUDGE,
+            "The judge found an error in a finding that the cause rests on.",
         ),
         (InconclusiveReason.JUDGE_FAILED, "The conclusion could not be judged."),
     ],

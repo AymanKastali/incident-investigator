@@ -13,6 +13,7 @@ from incident_investigator.investigation.prompts import (
     describe_alert,
     describe_cause,
     describe_findings,
+    describe_gaps,
 )
 from incident_investigator.investigation.state import (
     Category,
@@ -107,11 +108,9 @@ def _without_draft(reason: InconclusiveReason) -> Conclusion:
 def _describe_results(
     findings: Mapping[str, SourcedFinding], results: Sequence[WorkerResult], alert: Alert
 ) -> str:
-    gap_texts = [gap.text for result in results for gap in result.gaps]
-    gaps = "\n".join(gap_texts) if gap_texts else "nothing"
     return (
         f"Findings:\n{describe_findings(findings)}\n\n"
-        f"Could not be checked:\n{gaps}\n\n"
+        f"{describe_gaps(results)}\n\n"
         f"Background:\n{describe_alert(alert)}"
     )
 

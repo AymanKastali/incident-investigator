@@ -8,7 +8,12 @@ from incident_investigator.source_tools.period import format_time
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from incident_investigator.investigation.state import Alert, PossibleCause, SourcedFinding
+    from incident_investigator.investigation.state import (
+        Alert,
+        PossibleCause,
+        SourcedFinding,
+        WorkerResult,
+    )
 
 # About 5,000 tokens of log lines, which leaves room for the instructions and the answer.
 EVIDENCE_BUDGET_CHARACTERS = 10_000
@@ -75,6 +80,13 @@ def describe_cause(cause: PossibleCause) -> str:
 def describe_findings(findings: Mapping[str, SourcedFinding]) -> str:
     """Return each finding with its label and its source, and its quotes below it."""
     return "\n".join(_describe_finding(label, finding) for label, finding in findings.items())
+
+
+def describe_gaps(results: Sequence[WorkerResult]) -> str:
+    """Return a heading and one line for each gap, or that there is none."""
+    gap_texts = [gap.text for result in results for gap in result.gaps]
+    gaps = "\n".join(gap_texts) if gap_texts else "nothing"
+    return f"Could not be checked:\n{gaps}"
 
 
 def _describe_finding(label: str, sourced: SourcedFinding) -> str:

@@ -164,7 +164,9 @@ def test_model_texts_are_cleaned():
         logs_gaps=[Gap(kind=GapKind.ANALYSIS_FAILED, text=dirty)],
     )
     refused = Conclusion(
-        draft=draft, inconclusive_reason=InconclusiveReason.REJECTED_BY_JUDGE, judge_reason=dirty
+        draft=draft,
+        inconclusive_reason=InconclusiveReason.CAUSE_REJECTED_BY_JUDGE,
+        judge_reason=dirty,
     )
 
     for conclusion, expected_count in ((Conclusion(draft=draft), 4), (refused, 4)):
