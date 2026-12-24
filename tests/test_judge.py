@@ -18,6 +18,8 @@ from incident_investigator.investigation.state import (
     Conclusion,
     Draft,
     Finding,
+    Gap,
+    GapKind,
     InconclusiveReason,
     PossibleCause,
     Worker,
@@ -72,6 +74,16 @@ def _results(*evidence_labels):
     return [WorkerResult(worker=Worker.LOGS, findings=findings, gaps=[])]
 
 
+GAPS = WorkerResult(
+    worker=Worker.METRICS,
+    findings=[],
+    gaps=[
+        Gap(kind=GapKind.SOURCE_NOT_CHECKED, text="no metrics of payments"),
+        Gap(kind=GapKind.CITATION_REJECTED, text="1 finding was dropped"),
+    ],
+)
+
+
 @pytest.fixture
 async def save(sessions):
     async def save_text(content=EVIDENCE):
@@ -109,7 +121,7 @@ async def test_an_accepted_draft_stays_as_it_is(judge):
 async def test_the_prompt_holds_the_full_evidence_once(judge, save, ollama):
     label = await save("first line\nprovider did not respond")
 
-    await judge(_verdict(), results=_results(label, label, label))
+    await judge(_verdict(), results=[*_results(label, label, label), GAPS])
 
     (body,) = ollama.bodies
     system, user = body["messages"]
@@ -117,6 +129,10 @@ async def test_the_prompt_holds_the_full_evidence_once(judge, save, ollama):
         f"Evidence {label}, from search_logs:",
         "first line",
         "provider did not respond",
+        "",
+        "Could not be checked:",
+        "no metrics of payments",
+        "1 finding was dropped",
         "",
         "The conclusion to check:",
         "Cause: provider_outage of provider",
@@ -150,7 +166,9 @@ async def test_the_model_compares_before_it_decides(judge, ollama):
 async def test_a_refused_draft_keeps_the_cause(judge):
     conclusion = await judge(_verdict(supported=False, reason="It is only a symptom."))
 
-    assert conclusion == _refused(InconclusiveReason.REJECTED_BY_JUDGE, "It is only a symptom.")
+    assert conclusion == _refused(
+        InconclusiveReason.CAUSE_REJECTED_BY_JUDGE, "It is only a symptom."
+    )
 
 
 async def test_a_false_finding_refuses_the_draft(judge):
@@ -159,7 +177,7 @@ async def test_a_false_finding_refuses_the_draft(judge):
     conclusion = await judge(_verdict(_judged("F1"), false_finding))
 
     assert conclusion == _refused(
-        InconclusiveReason.REJECTED_BY_JUDGE, "18 seconds, not 3 minutes."
+        InconclusiveReason.FINDING_REJECTED_BY_JUDGE, "18 seconds, not 3 minutes."
     )
 
 
@@ -168,7 +186,7 @@ async def test_a_finding_judged_true_and_false_is_false(judge):
 
     conclusion = await judge(_verdict(_judged("F1"), _judged("F2"), contradiction))
 
-    assert conclusion == _refused(InconclusiveReason.REJECTED_BY_JUDGE, "Wrong.")
+    assert conclusion == _refused(InconclusiveReason.FINDING_REJECTED_BY_JUDGE, "Wrong.")
 
 
 @pytest.mark.parametrize(
@@ -227,8 +245,8 @@ async def test_a_conclusion_with_a_reason_is_not_judged(judge, ollama, reason):
     ("verdict", "details"),
     [
         ("not JSON", "malformed"),
-        (_verdict(_judged("F1", comparison="x" * 121), _judged("F2")), "malformed"),
-        (_verdict(reason="x" * 201), "malformed"),
+        (_verdict(_judged("F1", comparison="x" * 301), _judged("F2")), "malformed"),
+        (_verdict(reason="x" * 301), "malformed"),
         (lambda _: _raise(httpx.ConnectError("no")), "unavailable"),
         (lambda _: asyncio.sleep(60), "timed_out"),
         (lambda _: _raise(RuntimeError("password=abc")), "password=abc"),

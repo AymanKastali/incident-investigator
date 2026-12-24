@@ -117,7 +117,8 @@ class InconclusiveReason(StrEnum):
     SYNTHESIZER_FAILED = "synthesizer_failed"
     INVENTED_REFERENCE = "invented_reference"
     NOT_BACKED_BY_NEEDED_SOURCE = "not_backed_by_needed_source"
-    REJECTED_BY_JUDGE = "rejected_by_judge"
+    FINDING_REJECTED_BY_JUDGE = "finding_rejected_by_judge"
+    CAUSE_REJECTED_BY_JUDGE = "cause_rejected_by_judge"
     JUDGE_FAILED = "judge_failed"
 
 

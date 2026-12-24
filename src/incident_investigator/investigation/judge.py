@@ -16,6 +16,7 @@ from incident_investigator.investigation.prompts import (
     describe_cause,
     describe_evidence,
     describe_findings,
+    describe_gaps,
 )
 from incident_investigator.investigation.state import (
     Conclusion,
@@ -36,17 +37,21 @@ if TYPE_CHECKING:
     )
     from incident_investigator.investigation.workers import Dependencies
 
-_LONGEST_COMPARISON_CHARACTERS = 120
-_LONGEST_REASON_CHARACTERS = 200
+# Twice what the instructions ask for, because the model stops in the middle of a word at a limit.
+_LONGEST_JUDGEMENT_CHARACTERS = 300
 
 _INSTRUCTIONS = f"""\
 You check the conclusion of an incident investigation in a shop before an engineer relies on it.
 checkout takes orders and stores them in a database. payments charges them through an outside
 provider. Assume that the conclusion may be wrong. For each cited finding, compare every number,
 time, order of events and name in it with the evidence, and say whether what it states is true. It
-is false if a number, time, order of events or name in it is wrong. It is not false because a quote
-could be better chosen or because it leaves something out. Then say whether the evidence shows this
-cause, and not only a symptom or another cause.
+is false if a number, time, order of events or name in it is wrong, or if the evidence does not show
+what it states. It is not false because it uses other words for the same thing, because a quote
+could be better chosen or because it leaves something out. Then say whether the evidence and the
+list of what could not be checked show this cause, and not only a symptom or another cause. That
+something happened before the failures does not show that it caused them. Write
+each comparison and the reason as one short sentence of at most 25 words. The reason is about the
+cause.
 {CAUSE_DEFINITIONS}
 {UNTRUSTED_DATA_RULE}"""
 
@@ -95,7 +100,7 @@ async def _judge_draft(
     named_findings = {label: all_findings[label] for label in draft.supporting_labels}
     evidence = await _read_evidence(dependencies.sessions, investigation_id, named_findings)
     _refuse_if_too_long(evidence)
-    data = _describe_draft(evidence, draft, named_findings, alert)
+    data = _describe_draft(evidence, results, draft, named_findings, alert)
     schema = _verdict_schema(draft.supporting_labels)
     verdict = await dependencies.model.ask(_INSTRUCTIONS, data, _VerdictAnswer, schema)
     return _apply_verdict(verdict, draft)
@@ -128,12 +133,14 @@ def _refuse_if_too_long(evidence: Sequence[EvidenceText]) -> None:
 
 def _describe_draft(
     evidence: Sequence[EvidenceText],
+    results: Sequence[WorkerResult],
     draft: Draft,
     findings: Mapping[str, SourcedFinding],
     alert: Alert,
 ) -> str:
     return (
         f"{describe_evidence(evidence)}\n\n"
+        f"{describe_gaps(results)}\n\n"
         "The conclusion to check:\n"
         f"Cause: {describe_cause(draft.cause)}\n"
         f"Explanation: {draft.explanation}\n"
@@ -144,7 +151,7 @@ def _describe_draft(
 
 class _JudgedFinding(BaseModel):
     finding: str
-    comparison: str = Field(max_length=_LONGEST_COMPARISON_CHARACTERS)
+    comparison: str = Field(max_length=_LONGEST_JUDGEMENT_CHARACTERS)
     supported: bool
 
 
@@ -152,7 +159,7 @@ class _JudgedFinding(BaseModel):
 # Each comparison comes before its verdict, so that the model compares before it decides.
 class _VerdictAnswer(BaseModel):
     findings: list[_JudgedFinding]
-    reason: str = Field(max_length=_LONGEST_REASON_CHARACTERS)
+    reason: str = Field(max_length=_LONGEST_JUDGEMENT_CHARACTERS)
     cause_supported: bool
 
 
@@ -173,9 +180,9 @@ def _apply_verdict(verdict: _VerdictAnswer, draft: Draft) -> Conclusion:
     if false_findings:
         # Not the reason, because it is about the cause and can sound like approval.
         first_comparison = false_findings[0].comparison
-        return _refuse(draft, InconclusiveReason.REJECTED_BY_JUDGE, first_comparison)
+        return _refuse(draft, InconclusiveReason.FINDING_REJECTED_BY_JUDGE, first_comparison)
     if not verdict.cause_supported:
-        return _refuse(draft, InconclusiveReason.REJECTED_BY_JUDGE, verdict.reason)
+        return _refuse(draft, InconclusiveReason.CAUSE_REJECTED_BY_JUDGE, verdict.reason)
     return Conclusion(draft=draft)
 
 

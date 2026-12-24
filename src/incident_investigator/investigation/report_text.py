@@ -49,7 +49,12 @@ _REASONS = {
     InconclusiveReason.NOT_BACKED_BY_NEEDED_SOURCE: (
         "The evidence needed to confirm this cause is missing."
     ),
-    InconclusiveReason.REJECTED_BY_JUDGE: "The judge did not accept the conclusion.",
+    InconclusiveReason.FINDING_REJECTED_BY_JUDGE: (
+        "The judge found an error in a finding that the cause rests on."
+    ),
+    InconclusiveReason.CAUSE_REJECTED_BY_JUDGE: (
+        "The judge found that the evidence does not show this cause."
+    ),
     InconclusiveReason.JUDGE_FAILED: "The conclusion could not be judged.",
 }
 
