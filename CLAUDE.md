@@ -43,6 +43,10 @@ If a task turns out too big or too small for one PR, propose a new split before 
 
 ## Hard rules
 
+- **As simple as possible, to production standards.** Add a part only if a production standard or a
+  task in `docs/PROGRESS.md` needs it. Prefer a feature of a tool already in the stack over new code
+  or a new service. Every spec lists what it leaves out. Never simplify away safety, tests,
+  failure handling or an honest report.
 - **A worker failure is data.** A failed worker returns a gap as an ordinary result; the error
   never escapes the node, because one failed parallel worker fails the whole LangGraph run.
 - **Plain code checks citations, not a model.** A citation is an evidence ID plus an exact
@@ -55,6 +59,9 @@ If a task turns out too big or too small for one PR, propose a new split before 
   instructions. Remove known secret patterns before storing evidence or sending it to a model.
 - **The demo payment system and the investigator share no code.**
 - **Never claim a result nobody measured**, in the README, docs or reports.
+- **Follow best practices in every decision we take, all code we write and every idea we adopt.**
+  Check the current official documentation instead of relying on memory. If we depart from a best
+  practice, say so and record why in the spec or in `docs/decisions/`.
 - **Production standards apply to all code and decisions**: typed, tested, validated at its
   boundaries, observable through structured logs, and secure by default. No placeholders.
 - **Everything the project builds or depends on runs through Docker Compose**, Ollama included.

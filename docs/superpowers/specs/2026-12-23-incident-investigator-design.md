@@ -1,6 +1,6 @@
 # Incident Investigator: design
 
-Approved 2026-12-23. Reasons for the main choices are in [decisions](../../decisions/).
+Approved 2026-12-23. Simplified 2026-12-24: alert grouping, tracing and replay. Reasons for the main choices are in [decisions](../../decisions/).
 
 ## Goal
 
@@ -26,7 +26,7 @@ If the evidence is too weak, the outcome is **inconclusive**, with what a human 
 
 **Demo payment system.** Checkout and payments services, a database, a fake payment provider with a status page, a traffic generator and a deploy history. It is monitored by real tools and can be broken by command.
 
-**Investigator.** Alertmanager calls its webhook, or a user runs it from the command line. It shares no code with the demo system. The webhook checks a token, stores the alert, answers at once and investigates in the background. Related alerts from one outage get one investigation.
+**Investigator.** Alertmanager calls its webhook, or a user runs it from the command line. It shares no code with the demo system. The webhook checks a token, stores the alert, answers at once and investigates in the background. Related alerts from one outage get one investigation: Alertmanager groups them, and the webhook starts one investigation per group.
 
 ## Pipeline
 
@@ -80,10 +80,10 @@ Starting limits, to adjust after measuring: 5 minutes and 100,000 tokens per inv
 | Area | Tools |
 |---|---|
 | Agents | Python 3.14, LangGraph, `qwen3.5:9b` on Ollama, MCP |
-| Service | FastAPI, Pydantic, httpx, Typer, structlog |
+| Service | FastAPI, Pydantic, httpx2, Typer, structlog |
 | Data | PostgreSQL, psycopg, SQLAlchemy, Alembic |
 | Monitoring | Prometheus, Alertmanager, Loki, Grafana |
-| Agent tracing | OpenTelemetry, with Langfuse optional |
+| Agent tracing | OpenTelemetry, Tempo, viewed in Grafana |
 | Quality | uv, Ruff, ty, pytest, Testcontainers |
 | Running it | Docker Compose, including Ollama with GPU access |
 
@@ -93,5 +93,5 @@ Each stage works on its own and gets its own plan.
 
 1. **One incident, end to end.** A provider outage triggers a real alert and produces a stored report.
 2. **Failure handling.** Every row of the failure table, each with a test.
-3. **Measurement.** Recorded incidents with known answers, including misleading ones. The key number is how often it is confidently wrong, with and without the judge and recovery.
-4. **Presentation.** README, a recording of a failed run recovering, and replay without a model.
+3. **Measurement.** Recorded incidents with known answers, including misleading ones and one that hides instructions to the model in a log line. The key number is how often it is confidently wrong, with and without the judge and recovery.
+4. **Presentation.** README with a full example report and a recording of a failed run recovering, for readers who cannot run the model.
