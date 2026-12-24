@@ -22,7 +22,6 @@ from incident_investigator.investigation.investigator import (
 from incident_investigator.investigation.planner import PlanningFailedError
 from incident_investigator.investigation.report_storage import (
     SavedReport,
-    find_report,
     save_report,
 )
 from incident_investigator.investigation.source_client import CheckedAnswer, ToolFailedError
@@ -195,7 +194,7 @@ async def test_a_run_without_findings_is_inconclusive(open_investigator, ollama)
     assert _bodies_asking_for(ollama, "cause") == []
 
 
-async def test_a_run_returns_and_stores_a_report(open_investigator, ollama, sessions):
+async def test_a_run_returns_and_stores_a_report(open_investigator, ollama, read_report):
     _answer_with_an_outage(ollama)
     investigation_id = uuid4()
 
@@ -210,7 +209,7 @@ async def test_a_run_returns_and_stores_a_report(open_investigator, ollama, sess
         Worker.PROVIDER_STATUS,
     ]
     assert [finding.worker for finding in report.other_findings] == [Worker.METRICS, Worker.DEPLOYS]
-    assert await find_report(sessions, investigation_id) == report
+    assert await read_report(investigation_id) == report
 
 
 async def test_the_synthesizer_runs_once_after_all_workers(open_investigator, ollama):
@@ -409,7 +408,7 @@ async def test_no_original_error_is_saved_or_logged_when_the_report_fails(
 
 
 async def test_a_run_stopped_after_saving_can_be_resumed(
-    open_investigator, ollama, sessions, monkeypatch
+    open_investigator, ollama, sessions, read_report, monkeypatch
 ):
     _answer_with_an_outage(ollama)
     investigation_id = uuid4()
@@ -429,7 +428,7 @@ async def test_a_run_stopped_after_saving_can_be_resumed(
             running.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await running
-    first_report = await find_report(sessions, investigation_id)
+    first_report = await read_report(investigation_id)
 
     async with open_investigator() as investigator:
         assert await investigator.resume(investigation_id) == first_report

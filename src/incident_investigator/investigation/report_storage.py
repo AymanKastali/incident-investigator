@@ -37,12 +37,3 @@ async def save_report(sessions: Sessions, report: Report) -> Report:
         await session.execute(save_unless_present)
         saved = await session.get_one(SavedReport, report.investigation_id)
         return Report.model_validate(saved.content)
-
-
-async def find_report(sessions: Sessions, investigation_id: UUID) -> Report | None:
-    """Return the report of an investigation, or None if it has none."""
-    async with sessions() as session:
-        saved = await session.get(SavedReport, investigation_id)
-    if saved is None:
-        return None
-    return Report.model_validate(saved.content)

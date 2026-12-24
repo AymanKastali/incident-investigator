@@ -49,7 +49,7 @@ class EvidenceCollection:
         try:
             answer = await self._tools.call(query.tool, query.arguments)
         except ToolFailedError as error:
-            self.add_gap(query.failure_kind, f"{query}: {error}", query.service)
+            self._add_failure_gap(query, str(error))
             return
         evidence = await save_evidence(
             self._sessions, self._investigation_id, query.tool, query.arguments, answer.text
@@ -61,25 +61,20 @@ class EvidenceCollection:
     def _add_if_it_fits(self, query: Query, evidence: EvidenceText) -> None:
         length = len(evidence.content)
         if length > self._remaining_characters:
-            self.add_gap(
-                query.failure_kind,
-                f"{query}: the result was too long for the model to read",
-                query.service,
-            )
+            self._add_failure_gap(query, "the result was too long for the model to read")
             return
         self.evidence.append(evidence)
         self._remaining_characters -= length
 
     def _add_missing_data(self, query: Query, missing_data: list[str] | None) -> None:
         if missing_data is None:
-            self.add_gap(
-                query.failure_kind,
-                f"{query}: missing data could not be ruled out",
-                query.service,
-            )
+            self._add_failure_gap(query, "missing data could not be ruled out")
             return
         for description in missing_data:
             self.add_gap(GapKind.SOURCE_NOT_CHECKED, description, query.service)
+
+    def _add_failure_gap(self, query: Query, problem: str) -> None:
+        self.add_gap(query.failure_kind, f"{query}: {problem}", query.service)
 
     def add_gap(self, kind: GapKind, text: str, service: str | None = None) -> None:
         """Record a gap once, because two queries can report the same one."""

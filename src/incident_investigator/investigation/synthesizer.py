@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from incident_investigator.investigation.state import Alert, SourcedFinding, WorkerResult
 
 _MOST_SUPPORTING_FINDINGS = 4
-_LONGEST_EXPLANATION = 300
+_LONGEST_EXPLANATION_CHARACTERS = 300
 
 _INCONCLUSIVE = "inconclusive"
 _COMPONENTS_THAT_CAN_FAIL = {
@@ -89,10 +89,10 @@ async def _draw_checked_conclusion(
     if answer.cause == _INCONCLUSIVE:
         return _without_draft(InconclusiveReason.NO_CAUSE_FOUND)
     draft = answer.to_draft()
-    names_unknown_finding = not findings.keys() >= set(draft.supporting_findings)
-    if names_unknown_finding:
+    unknown_labels = set(draft.supporting_labels) - findings.keys()
+    if unknown_labels:
         return _without_draft(InconclusiveReason.INVENTED_REFERENCE)
-    sources = {findings[label].worker for label in draft.supporting_findings}
+    sources = {findings[label].worker for label in draft.supporting_labels}
     if not is_backed(draft.cause, sources, results):
         return Conclusion(
             draft=draft, inconclusive_reason=InconclusiveReason.NOT_BACKED_BY_NEEDED_SOURCE
@@ -119,7 +119,7 @@ def _describe_results(
 # What the model must return. Not a docstring, because that would become part of the schema.
 # The explanation comes first, so that the model reasons before it chooses.
 class _DraftAnswer(BaseModel):
-    explanation: str = Field(max_length=_LONGEST_EXPLANATION)
+    explanation: str = Field(max_length=_LONGEST_EXPLANATION_CHARACTERS)
     cause: str
     findings: list[str] = Field(max_length=_MOST_SUPPORTING_FINDINGS)
 
@@ -143,7 +143,7 @@ class _DraftAnswer(BaseModel):
         return Draft(
             cause=_CAUSES_BY_DESCRIPTION[self.cause],
             explanation=self.explanation,
-            supporting_findings=labels_without_repetition,
+            supporting_labels=labels_without_repetition,
         )
 
 

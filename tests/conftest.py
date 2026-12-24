@@ -22,7 +22,9 @@ from testcontainers.core.wait_strategies import HttpWaitStrategy
 
 from incident_investigator.database import migrate
 from incident_investigator.investigation.language_model import LanguageModel, create_chat_model
+from incident_investigator.investigation.report_storage import SavedReport
 from incident_investigator.investigation.source_client import CheckedAnswer, SourceTools
+from incident_investigator.investigation.state import Report
 from incident_investigator.source_tools.period import Period
 
 # The same image as both databases in compose.yaml.
@@ -83,6 +85,18 @@ async def sessions(migrated_database_url):
     engine = create_async_engine(migrated_database_url)
     yield async_sessionmaker(engine)
     await engine.dispose()
+
+
+@pytest.fixture
+def read_report(sessions):
+    """Read a stored report. Fails if the investigation has none."""
+
+    async def read(investigation_id):
+        async with sessions() as session:
+            saved = await session.get_one(SavedReport, investigation_id)
+        return Report.model_validate(saved.content)
+
+    return read
 
 
 @pytest.fixture

@@ -1,4 +1,4 @@
-"""Runs an investigation: a planner, four workers at the same time, then the way to a report."""
+"""Runs an investigation: a planner, four workers at once, a synthesizer, a judge, a reporter."""
 
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -152,11 +152,11 @@ class Investigator:
 
     async def _report(self, state: InvestigationState) -> dict[str, Any]:
         with _log_context(state, _REPORTER):
-            report = await self._store_report(state)
+            report = await self._build_and_save_report(state)
             _log_report(report)
         return {"report": report}
 
-    async def _store_report(self, state: InvestigationState) -> Report:
+    async def _build_and_save_report(self, state: InvestigationState) -> Report:
         """Raises ReportFailedError, whatever went wrong."""
         try:
             report = build_report(

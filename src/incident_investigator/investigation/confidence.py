@@ -14,11 +14,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class _SourceRule:
-    """The cause needs a finding from one of the first, and high also needs all of the second."""
+    """Which sources must support a cause to name it at all, and which more for high confidence."""
 
     needs_one_of: frozenset[Worker]
     high_needs_all_of: frozenset[Worker]
     can_be_high: bool = True
+    needs_missing_metrics: bool = False
 
 
 _SOURCE_RULES = {
@@ -43,6 +44,7 @@ _SOURCE_RULES = {
         needs_one_of=frozenset({Worker.METRICS}),
         high_needs_all_of=frozenset(),
         can_be_high=False,
+        needs_missing_metrics=True,
     ),
 }
 
@@ -56,7 +58,7 @@ def is_backed(
     """Tell whether findings from these sources are enough to name the cause at all."""
     rule = _SOURCE_RULES[cause.category]
     has_needed_source = not rule.needs_one_of.isdisjoint(sources)
-    if cause.category is Category.SERVICE_DOWN:
+    if rule.needs_missing_metrics:
         return has_needed_source and _has_missing_metrics(cause.component, results)
     return has_needed_source
 

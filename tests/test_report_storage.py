@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from incident_investigator.investigation.report_storage import find_report, save_report
+from incident_investigator.investigation.report_storage import save_report
 from incident_investigator.investigation.state import (
     Alert,
     Category,
@@ -64,24 +64,19 @@ def _report(outcome):
 
 
 @pytest.mark.parametrize("outcome", [LIKELY_CAUSE, INCONCLUSIVE], ids=["cause", "inconclusive"])
-async def test_a_report_is_read_back_as_it_was(sessions, outcome):
+async def test_a_report_is_read_back_as_it_was(sessions, read_report, outcome):
     report = _report(outcome)
 
     assert await save_report(sessions, report) == report
-    found = await find_report(sessions, report.investigation_id)
+    found = await read_report(report.investigation_id)
     assert found == report
-    assert found is not None
     assert type(found.outcome) is type(outcome)
 
 
-async def test_the_first_report_stays(sessions):
+async def test_the_first_report_stays(sessions, read_report):
     first = _report(LIKELY_CAUSE)
     second = first.model_copy(update={"outcome": INCONCLUSIVE})
     await save_report(sessions, first)
 
     assert await save_report(sessions, second) == first
-    assert await find_report(sessions, first.investigation_id) == first
-
-
-async def test_an_unknown_investigation_has_no_report(sessions):
-    assert await find_report(sessions, uuid4()) is None
+    assert await read_report(first.investigation_id) == first
