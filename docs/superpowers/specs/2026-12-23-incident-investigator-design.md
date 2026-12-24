@@ -1,6 +1,6 @@
 # Incident Investigator: design
 
-Approved 2026-12-23. Simplified 2026-12-24: alert grouping, tracing and replay. Reasons for the main choices are in [decisions](../../decisions/).
+Approved 2026-12-23. Simplified 2026-12-24: alert grouping, tracing and replay. Changed 2026-12-24 with [task 6](2026-12-24-synthesizer-judge-report-design.md): how a conclusion is checked and who sets its confidence. Reasons for the main choices are in [decisions](../../decisions/).
 
 ## Goal
 
@@ -16,9 +16,9 @@ This is a portfolio project built to production standards. It must run on a lapt
 
 > **Likely cause:** payment provider outage, started 19:50. **Confidence:** medium
 > **Evidence:** 412 "provider did not respond" errors from 19:50 [E3]; error rate rose from 0.4% to 12% [E7]
-> **Ruled out:** the 19:30 deploy, because payments succeeded for 20 minutes after it [E5]
+> **Checked, no problem found:** deploys
 > **Could not check:** the provider's status page (timed out after 3 attempts)
-> **Next step:** check the status page before switching provider
+> **Next step:** Confirm the outage with the provider before switching to another one.
 
 If the evidence is too weak, the outcome is **inconclusive**, with what a human should check.
 
@@ -31,7 +31,7 @@ If the evidence is too weak, the outcome is **inconclusive**, with what a human 
 ## Pipeline
 
 ```
-alert -> planner -> workers -> citation check -> synthesizer -> citation check -> judge -> report
+alert -> planner -> workers -> citation check -> synthesizer -> reference check -> judge -> report
 ```
 
 | Step | Job |
@@ -39,8 +39,10 @@ alert -> planner -> workers -> citation check -> synthesizer -> citation check -
 | **Planner** | Lists possible causes and gives each worker a question |
 | **Workers** | Check logs, metrics, deploys and provider status in parallel; each returns findings or a gap |
 | **Citation check** | Plain code: every quote must exist in the stored evidence |
-| **Synthesizer** | Writes a draft report from checked findings and gaps |
-| **Judge** | Accepts the draft, asks for checks to be repeated or added, or calls it inconclusive |
+| **Synthesizer** | Picks a cause from the checked findings and gaps, and names the findings that support it |
+| **Reference check** | Plain code: every named finding must exist, and a source the cause needs must be among them |
+| **Judge** | Compares the named findings and the cause with the full evidence. Accepts the draft, asks for checks to be repeated or added, or calls it inconclusive |
+| **Report** | Plain code: sets the confidence, and saves every finding and every gap |
 
 Rules:
 
@@ -49,7 +51,9 @@ Rules:
 - The citation check of the findings runs inside each worker, before it returns.
 - Workers use a few typed, read-only tools that return small results. They never write raw queries.
 - The cause is a category from a fixed list plus the affected component, so accuracy can be scored. Categories: `provider_outage`, `bad_deploy`, `database_failure`, `service_down`, `traffic_spike`. Components: `checkout`, `payments`, `provider`, `database`.
-- Each category lists the sources needed to confirm it. If one is missing, code caps confidence at medium.
+- No model states a confidence. Each category lists the sources needed to name it at all, and those needed for high. Code derives inconclusive, medium or high from them.
+- The synthesizer names findings and does not write quotes, so it cannot invent evidence, only a reference.
+- The next step is a fixed sentence per category, because a model that has read untrusted logs must not tell an engineer what to do.
 
 ## Behaviour under failure
 
@@ -59,7 +63,7 @@ Rules:
 | A source stays down | The worker returns a gap; the others continue |
 | The model returns a malformed answer | Retry, then a gap |
 | A worker invents evidence | Repeat that task once with the reason, then a gap |
-| The synthesizer invents evidence | Repeat the synthesizer once, then inconclusive |
+| The synthesizer names a finding that does not exist | Repeat the synthesizer once, then inconclusive |
 | Evidence does not support the claim | The judge asks for more work, at most 2 rounds, then inconclusive |
 | The planner fails | Every worker runs its fixed queries |
 | The synthesizer, judge or model is down | Inconclusive, listing checked findings and gaps |

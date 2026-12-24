@@ -25,6 +25,8 @@ standards. **Never confidently wrong, never silent about a gap** is the top prio
 - `make down`: stop the services and keep their data
 - `make logs`: follow the service logs
 - `make break-provider`, `make restore-provider`: start and end an outage of the demo's provider
+- `make investigate ALERT=OrdersFailing SERVICE=checkout SUMMARY="83% of orders are failing"`: run one
+  investigation and print its report. `STARTED_AT` is optional. Needs `make up` first
 - `make record-deploy SERVICE=payments VERSION=1.4.2`: add a deploy to the demo's history
 
 ## Task workflow (required, every task)

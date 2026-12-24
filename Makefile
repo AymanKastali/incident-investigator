@@ -9,7 +9,7 @@ COMPOSE_WITHOUT_SECRETS := docker compose --env-file .env.example
 # Builds first, so a changed image version is never checked with the old image.
 RUN_ALONE := $(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --build
 .DELETE_ON_ERROR:
-.PHONY: help install format lint typecheck test check-monitoring check build up down logs break-provider restore-provider record-deploy
+.PHONY: help install format lint typecheck test check-monitoring check build up down logs break-provider restore-provider record-deploy investigate
 
 help: ## List every target
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-16s %s\n", $$1, $$2}'
@@ -28,7 +28,7 @@ lint: ## Check the lockfiles, formatting, lint rules and the compose file (no fi
 	uv lock --check --directory demo
 	uv run ruff format --check .
 	uv run ruff check .
-	$(COMPOSE_WITHOUT_SECRETS) --profile setup config --quiet
+	$(COMPOSE_WITHOUT_SECRETS) --profile '*' config --quiet
 
 typecheck: ## Type-check the source and tests
 	uv run ty check
@@ -72,6 +72,12 @@ restore-provider: ## End the outage
 
 record-deploy: ## Add a deploy to the demo's history: SERVICE=payments VERSION=1.4.2
 	$(COMPOSE_WITHOUT_SECRETS) exec -T checkout payment-demo record-deploy "$(SERVICE)" "$(VERSION)"
+
+# From the environment, where make puts them, so that the shell does not run what a summary contains.
+# -T, because a terminal would mix the log into the report.
+investigate: ## Investigate an alert: ALERT=OrdersFailing SERVICE=checkout SUMMARY="83% of orders are failing" [STARTED_AT=2026-12-24T08:52:52Z]
+	@docker compose run --rm -T investigator investigate --alert "$$ALERT" --service "$$SERVICE" \
+		--summary "$$SUMMARY" $(if $(STARTED_AT),--started-at "$$STARTED_AT")
 
 .env:
 	@volumes=$$(docker volume ls --quiet) || exit 1; \

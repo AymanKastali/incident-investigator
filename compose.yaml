@@ -86,6 +86,23 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # Runs one investigation and exits. Only "make investigate" starts it. It depends on nothing,
+  # because Compose would start a stopped service and so hide the failure.
+  investigator:
+    <<: *investigator-service
+    profiles: [investigate]
+    command: investigate
+    environment:
+      SOURCE_TOOLS_TOKEN: ${SOURCE_TOOLS_TOKEN:?add it to .env, see .env.example}
+      SOURCE_TOOLS_URL: http://source-tools:8000/mcp
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
+      PGHOST: postgres
+      PGUSER: investigator
+      PGDATABASE: investigator
+      PGPASSWORD: *investigator-password
+    restart: "no"
+
   # Reads the live system for the investigator, over MCP. It does not wait for its sources and its
   # healthcheck ignores them, because reporting that one is down is part of its job.
   source-tools:
