@@ -13,3 +13,6 @@ __pycache__/
 # Claude Code personal files
 CLAUDE.local.md
 .claude/settings.local.json
+
+# Generated diagrams
+.archify/
