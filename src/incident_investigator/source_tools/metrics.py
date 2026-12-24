@@ -8,7 +8,8 @@ from pydantic import BaseModel
 
 from incident_investigator.source_tools import Service
 from incident_investigator.source_tools.failures import checking
-from incident_investigator.source_tools.period import Period, format_time
+from incident_investigator.source_tools.period import EPOCH, Period, format_time
+from incident_investigator.source_tools.query_api import Answer, fetch_results
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -48,10 +49,7 @@ async def get_request_metrics(
         duration_rates = await _query_by_outcome(prometheus, steps, f"{metric.name}_sum")
         readable_shares = await _query_readable_shares(prometheus, steps, service)
 
-    step_word = "step" if steps.count == 1 else "steps"
-    step_seconds = steps.length.total_seconds()
-    covered = f"{steps.whole_period()}, in {steps.count} {step_word} of {step_seconds:g} seconds"
-    lines = [f"Requests of {service} from {covered}"]
+    lines = [f"Requests of {service} from {_describe_steps(steps)}"]
     for step in steps.periods():
         requests = _RequestsInStep(
             success=metric.success,
@@ -129,9 +127,15 @@ class _RequestsInStep:
         return averages
 
 
+def _describe_steps(steps: _Steps) -> str:
+    step_word = "step" if steps.count == 1 else "steps"
+    step_seconds = steps.length.total_seconds()
+    return f"{steps.whole_period()}, in {steps.count} {step_word} of {step_seconds:g} seconds"
+
+
 def _describe_rate(rate: float) -> str:
     smallest_shown = 0.1
-    return "less than 0.1" if rate < smallest_shown else f"{rate:.1f}"
+    return f"less than {smallest_shown}" if rate < smallest_shown else f"{rate:.1f}"
 
 
 def _describe_share(share: float) -> str:
@@ -140,9 +144,9 @@ def _describe_share(share: float) -> str:
     if share in (0, 1):
         return f"{share:.0%}"
     if share < smallest_shown:
-        return "less than 0.1%"
+        return f"less than {smallest_shown:.1%}"
     if share > largest_shown:
-        return "more than 99.9%"
+        return f"more than {largest_shown:.1%}"
     return f"{share:.1%}"
 
 
@@ -167,8 +171,8 @@ async def _query_by_outcome(
 ) -> dict[str, _ValuesByTime]:
     """Return how much the counter grew per second."""
     query = f"sum by (outcome) (rate({counter}[{steps.duration()}]))"
-    series = await _query_steps(prometheus, steps, query)
-    return {one.metric.outcome: one.values_by_time() for one in series}
+    series_by_outcome = await _query_steps(prometheus, steps, query)
+    return {series.metric.outcome: series.values_by_time() for series in series_by_outcome}
 
 
 async def _query_readable_shares(
@@ -176,23 +180,25 @@ async def _query_readable_shares(
 ) -> _ValuesByTime:
     """Return for how much of each step Prometheus could read the service, from 0 to 1."""
     query = f'avg_over_time(up{{job="{service}"}}[{steps.duration()}])'
-    series = await _query_steps(prometheus, steps, query)
-    return series[0].values_by_time() if series else {}
+    matching_series = await _query_steps(prometheus, steps, query)
+    if not matching_series:
+        return {}
+    return matching_series[0].values_by_time()
 
 
 async def _query_steps(prometheus: httpx2.AsyncClient, steps: _Steps, query: str) -> list[_Series]:
     first_step, *_ = steps.periods()
-    response = await prometheus.get(
+    return await fetch_results(
+        prometheus,
         "/api/v1/query_range",
-        params={
+        {
             "query": query,
             "start": format_time(first_step.end),
             "end": format_time(steps.end),
             "step": steps.duration(),
         },
+        Answer[_Series],
     )
-    response.raise_for_status()
-    return _RangeAnswer.model_validate_json(response.content).data.result
 
 
 def _values_at(moment: datetime, series: dict[str, _ValuesByTime]) -> dict[str, float]:
@@ -201,8 +207,7 @@ def _values_at(moment: datetime, series: dict[str, _ValuesByTime]) -> dict[str, 
 
 
 def _to_milliseconds(moment: datetime) -> int:
-    whole_seconds = int(moment.timestamp())
-    return whole_seconds * 1000 + moment.microsecond // 1000
+    return (moment - EPOCH) // _MILLISECOND
 
 
 def _in_whole_milliseconds(length: timedelta) -> timedelta:
@@ -219,11 +224,3 @@ class _Series(BaseModel):
 
     def values_by_time(self) -> _ValuesByTime:
         return {round(seconds * 1000): value for seconds, value in self.values}
-
-
-class _RangeResult(BaseModel):
-    result: list[_Series]
-
-
-class _RangeAnswer(BaseModel):
-    data: _RangeResult

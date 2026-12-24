@@ -3,7 +3,7 @@
 export DOCKER_CONTEXT ?= default
 # Must match the project and volume names in compose.yaml.
 PASSWORD_VOLUMES := incident-investigator_postgres_data incident-investigator_demo_postgres_data incident-investigator_grafana_data
-PASSWORDS := POSTGRES_PASSWORD DEMO_POSTGRES_PASSWORD DEMO_READER_PASSWORD GRAFANA_ADMIN_PASSWORD SOURCE_TOOLS_TOKEN
+SECRETS := POSTGRES_PASSWORD DEMO_POSTGRES_PASSWORD DEMO_READER_PASSWORD GRAFANA_ADMIN_PASSWORD SOURCE_TOOLS_TOKEN
 # These need no password, so they still work when .env is lost.
 COMPOSE_WITHOUT_SECRETS := docker compose --env-file .env.example
 # Builds first, so a changed image version is never checked with the old image.
@@ -82,4 +82,4 @@ record-deploy: ## Add a deploy to the demo's history: SERVICE=payments VERSION=1
 			exit 1; \
 		fi; \
 	done
-	@umask 077; uv run python -c "from secrets import token_hex; [print(f'{name}={token_hex(24)}') for name in '$(PASSWORDS)'.split()]" > $@
+	@umask 077; uv run python -c "from secrets import token_hex; [print(f'{name}={token_hex(24)}') for name in '$(SECRETS)'.split()]" > $@

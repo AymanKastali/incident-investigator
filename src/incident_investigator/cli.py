@@ -10,14 +10,12 @@ import uvicorn
 
 from incident_investigator import database
 from incident_investigator.json_logging import configure_logging
-from incident_investigator.source_tools.app import Sources, create_app
+from incident_investigator.source_tools.app import HTTP_PORT, Sources, create_app
 
-# Must match the healthcheck and the allowed host of source-tools.
-HTTP_PORT = 8000
 SHUTDOWN_TIMEOUT_SECONDS = 5
 
 # Empty, so psycopg reads the standard PG* environment variables.
-DEPLOYS_FROM_ENVIRONMENT = ""
+DEPLOYS_CONNECTION_FROM_ENVIRONMENT = ""
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -45,7 +43,7 @@ def main(
 @app.command()
 def migrate() -> None:
     """Create or update the investigator's tables."""
-    database.migrate(database.DATABASE_FROM_ENVIRONMENT)
+    database.migrate(database.DATABASE_URL_FROM_ENVIRONMENT)
 
 
 @app.command()
@@ -57,18 +55,25 @@ def source_tools(
 ) -> None:
     """Serve the read-only source tools over MCP."""
     configure_logging()
-    asyncio.run(_serve_source_tools(token, loki_url, prometheus_url, provider_url))
+    asyncio.run(
+        _serve_source_tools(
+            token=token,
+            loki_url=loki_url,
+            prometheus_url=prometheus_url,
+            provider_url=provider_url,
+        )
+    )
 
 
 async def _serve_source_tools(
-    token: str, loki_url: str, prometheus_url: str, provider_url: str
+    *, token: str, loki_url: str, prometheus_url: str, provider_url: str
 ) -> None:
     async with (
         httpx2.AsyncClient(base_url=loki_url) as loki,
         httpx2.AsyncClient(base_url=prometheus_url) as prometheus,
         httpx2.AsyncClient(base_url=provider_url) as provider,
     ):
-        sources = Sources(loki, prometheus, provider, DEPLOYS_FROM_ENVIRONMENT)
+        sources = Sources(loki, prometheus, provider, DEPLOYS_CONNECTION_FROM_ENVIRONMENT)
         server_config = uvicorn.Config(
             create_app(sources, token),
             host="0.0.0.0",  # noqa: S104 - reachable from the other containers; no port is published

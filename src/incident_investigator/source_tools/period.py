@@ -5,7 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-_LONGEST_PERIOD = timedelta(hours=24)
+LONGEST_PERIOD_HOURS = 24
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class RefusedArgumentError(ToolError):
@@ -22,21 +23,29 @@ class Period:
     @classmethod
     def from_arguments(cls, start: datetime, end: datetime | None, now: datetime) -> Period:
         """Build a period that has passed. Without an end it runs until now."""
-        period_end = now if end is None else end
-        if period_end > now:
+        utc_start = _to_utc(start)
+        utc_end = _to_utc(now if end is None else end)
+        if utc_end > now:
             message = f"end must not be later than now, {format_time(now)}"
             raise RefusedArgumentError(message)
-        if start >= period_end:
-            message = f"start must be before the end of the period, {format_time(period_end)}"
+        if utc_start >= utc_end:
+            message = f"start must be before the end of the period, {format_time(utc_end)}"
             raise RefusedArgumentError(message)
-        if period_end - start > _LONGEST_PERIOD:
-            message = "a period may be at most 24 hours long"
+        if utc_end - utc_start > timedelta(hours=LONGEST_PERIOD_HOURS):
+            message = f"a period may be at most {LONGEST_PERIOD_HOURS} hours long"
             raise RefusedArgumentError(message)
-        # Converted only now, because converting a time in year 1 can overflow.
-        return cls(start.astimezone(UTC), period_end.astimezone(UTC))
+        return cls(utc_start, utc_end)
 
     def __str__(self) -> str:
         return f"{format_time(self.start)} to {format_time(self.end)}"
+
+
+def _to_utc(moment: datetime) -> datetime:
+    try:
+        return moment.astimezone(UTC)
+    except OverflowError as error:
+        message = "start and end must be in the years 1 to 9999 in UTC"
+        raise RefusedArgumentError(message) from error
 
 
 def format_time(moment: datetime) -> str:

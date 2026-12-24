@@ -4,7 +4,7 @@ import unicodedata
 
 from incident_investigator.secret_removal import remove_secrets
 
-MAX_LENGTH = 500
+_MAX_LENGTH = 500
 _CUT_MARK = " [cut] "
 
 # Control, format, private use, surrogate and unassigned characters.
@@ -47,9 +47,9 @@ def _is_invisible(character: str) -> bool:
 
 def _shorten(text: str) -> str:
     """Keep the start and the end, because the end of a stack trace names the error."""
-    if len(text) <= MAX_LENGTH:
+    if len(text) <= _MAX_LENGTH:
         return text
-    kept_length = MAX_LENGTH - len(_CUT_MARK)
+    kept_length = _MAX_LENGTH - len(_CUT_MARK)
     end_length = kept_length // 2
     start_length = kept_length - end_length
     return text[:start_length] + _CUT_MARK + text[-end_length:]

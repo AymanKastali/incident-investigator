@@ -21,7 +21,7 @@ from incident_investigator.source_tools import (
     provider_status,
 )
 from incident_investigator.source_tools.logs import LogLevel
-from incident_investigator.source_tools.period import Period
+from incident_investigator.source_tools.period import LONGEST_PERIOD_HOURS, Period
 from incident_investigator.source_tools.tool_server import ToolServer
 
 if TYPE_CHECKING:
@@ -30,8 +30,9 @@ if TYPE_CHECKING:
     from starlette.requests import Request
     from starlette.types import ASGIApp, Receive, Scope, Send
 
-# The service name and port in compose.yaml.
-_ALLOWED_HOST = "source-tools:8000"
+# The service name and port in compose.yaml. Its healthcheck uses the port too.
+HTTP_PORT = 8000
+_ALLOWED_HOST = f"source-tools:{HTTP_PORT}"
 _HEALTH_PATH = "/health"
 
 
@@ -61,7 +62,8 @@ _Start = Annotated[
 _End = Annotated[
     AwareDatetime | None,
     Field(
-        description="End of the period, with a time zone, at most 24 hours after the start."
+        description="End of the period, with a time zone,"
+        f" at most {LONGEST_PERIOD_HOURS} hours after the start."
         " Leave it out for a period that runs until now."
     ),
 ]
@@ -171,7 +173,9 @@ class _TokenCheck:
 
     def _is_allowed(self, scope: Scope) -> bool:
         is_server_event = scope["type"] == "lifespan"
-        if is_server_event or scope["path"] == _HEALTH_PATH:
+        # A server event has no path.
+        is_health_check = scope.get("path") == _HEALTH_PATH
+        if is_server_event or is_health_check:
             return True
         authorization = Headers(scope=scope).get("authorization", "")
         # In bytes, because compare_digest refuses text that is not ASCII. Headers are Latin-1.

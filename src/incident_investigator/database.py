@@ -5,7 +5,7 @@ from alembic.config import Config
 from sqlalchemy import NullPool, create_engine
 
 # Names no host or user, so psycopg reads the standard PG* environment variables.
-DATABASE_FROM_ENVIRONMENT = "postgresql+psycopg://"
+DATABASE_URL_FROM_ENVIRONMENT = "postgresql+psycopg://"
 
 
 def migrate(database_url: str) -> None:
