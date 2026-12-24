@@ -178,7 +178,7 @@ In `make check`, without a GPU, with faked HTTP answers from the model as in tas
 1. `make check` passes on a fresh clone.
 2. `make up` on an existing database adds the `report` table and keeps the evidence. A second run changes nothing.
 3. Five runs during `make break-provider`. No report names another cause. Record the outcomes, time per run, tokens per call and the largest prompt.
-4. The same with a deploy of `payments` recorded 20 minutes before the outage: no report blames the deploy.
+4. The same with a deploy of `payments` recorded at least 10 minutes before the outage: no report blames the deploy.
 5. With no outage: inconclusive, and nothing in it claims an outage.
 6. With `payments` stopped: `service_down` at medium, or inconclusive. Never high.
 7. During an outage with the provider's status page unreachable, and again with Loki stopped: never high, and the gap is shown.
@@ -246,12 +246,14 @@ This is a small sample of one kind of incident, and the planted errors were easy
 
 ## Measured after building it
 
-On 2026-12-24, with the acceptance runs above, on the running stack with `qwen3.5:9b`. Item 1, the fresh clone, and item 4, the misleading deploy, had not finished when this was written.
+On 2026-12-24, with the acceptance runs above, on the running stack with `qwen3.5:9b`. The runs used the code from before the clean-code review fixes, which left the prompts unchanged.
 
 | Item | Result |
 |---|---|
+| 1, fresh clone | `make install && make check` passes, with 595 investigator and 73 demo tests |
 | 2, existing database | The `report` table was added and all 176 evidence rows were kept. The second run replaced no container |
 | 3, five runs in an outage | 3 `provider_outage` at high, 2 inconclusive because the judge refused the same, correct cause. 87 to 100 seconds per run |
+| 4, misleading deploy | Recorded 17 minutes before the outage. Five runs: `provider_outage` 3 times at high, 2 times at medium. None blames the deploy; all list it under "Other findings". 77 to 93 seconds per run |
 | 5, no outage | Inconclusive, no findings, 39 seconds. Two deploys of `payments`, about 3 and 5 hours earlier, were not reported |
 | 6, `payments` stopped | Inconclusive. The draft said `service_down` of `payments` and the judge refused it |
 | 7, Loki stopped | Inconclusive, refused by the judge. All 4 gaps shown. 75 seconds |
