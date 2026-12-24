@@ -11,6 +11,7 @@ import httpx2
 import structlog
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from starlette.routing import Route
 
 from payment_demo.amounts import AmountCents
 from payment_demo.logs import milliseconds_since
@@ -54,27 +55,32 @@ def create_app(provider: httpx2.AsyncClient) -> FastAPI:
         failure="failed",
     )
     app = FastAPI(title="Payments", lifespan=close_provider_on_shutdown)
-    app.add_route("/metrics", durations.endpoint())
+    app.router.routes.append(Route("/metrics", durations.endpoint()))
 
     @app.post("/payments")
     async def pay(payment: PaymentRequest) -> PaymentSucceeded:
         with durations.measure():
-            started = time.perf_counter()
-            failure = await _charge(provider, payment)
-            order_logger = logger.bind(
-                order_id=str(payment.order_id), duration_ms=milliseconds_since(started)
-            )
-            if failure is not None:
-                order_logger.error(failure.reason, **failure.log_fields)
-                raise HTTPException(HTTPStatus.BAD_GATEWAY, "payment failed")
-            order_logger.info("payment succeeded")
-            return PaymentSucceeded()
+            return await _pay(provider, payment)
 
     @app.get("/health")
     async def health() -> None:
         """Answer 200 while the service is running, whatever state the provider is in."""
 
     return app
+
+
+async def _pay(provider: httpx2.AsyncClient, payment: PaymentRequest) -> PaymentSucceeded:
+    """Charge an order and log the result. Raises HTTPException if the charge fails."""
+    started = time.perf_counter()
+    failure = await _charge(provider, payment)
+    order_logger = logger.bind(
+        order_id=str(payment.order_id), duration_ms=milliseconds_since(started)
+    )
+    if failure is not None:
+        order_logger.error(failure.reason, **failure.log_fields)
+        raise HTTPException(HTTPStatus.BAD_GATEWAY, "payment failed")
+    order_logger.info("payment succeeded")
+    return PaymentSucceeded()
 
 
 async def _charge(provider: httpx2.AsyncClient, payment: PaymentRequest) -> ChargeFailure | None:

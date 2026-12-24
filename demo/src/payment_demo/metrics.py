@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING
 from prometheus_client import CollectorRegistry, Histogram, make_asgi_app
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Generator
+
+    from starlette.types import ASGIApp
 
 
 class RequestDurations:
@@ -25,13 +27,14 @@ class RequestDurations:
     def measure(self) -> Generator[None]:
         """Record how long the block takes: as a failure if it raises anything, else a success."""
         started = time.perf_counter()
-        outcome = self._failures
+        durations = self._failures
         try:
             yield
-            outcome = self._successes
+            durations = self._successes
         finally:
-            outcome.observe(time.perf_counter() - started)
+            elapsed_seconds = time.perf_counter() - started
+            durations.observe(elapsed_seconds)
 
-    def endpoint(self) -> Callable:
+    def endpoint(self) -> ASGIApp:
         """Return the ASGI app that serves the measurements to Prometheus."""
         return make_asgi_app(self._registry)

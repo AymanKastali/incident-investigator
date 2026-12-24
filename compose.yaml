@@ -82,8 +82,10 @@ services:
     restart: unless-stopped
 
   # Runs once and exits. "make up" runs it as a separate step, after the services are healthy.
+  # The profile keeps it out of a plain "docker compose up".
   model-setup:
     <<: *hardening
+    profiles: [setup]
     image: *ollama-image
     environment:
       OLLAMA_HOST: ollama:11434
@@ -164,13 +166,15 @@ services:
       provider:
         condition: service_healthy
 
-  # The only service on both networks: it reads checkout and payments, and sends to Alertmanager.
+  # The only service on both the default and the monitoring network: it reads checkout and
+  # payments, and sends to Alertmanager.
   prometheus:
     <<: *monitoring-service
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+      # Must match retention_period in monitoring/loki.yml.
       - --storage.tsdb.retention.time=7d
     networks: [default, monitoring]
     volumes:

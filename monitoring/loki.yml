@@ -30,6 +30,7 @@ compactor:
   retention_enabled: true
   delete_request_store: filesystem
 limits_config:
+  # 7 days. Must match the Prometheus retention in compose.yaml.
   retention_period: 168h
 
 analytics:

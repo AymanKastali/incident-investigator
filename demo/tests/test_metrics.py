@@ -1,6 +1,7 @@
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from starlette.routing import Route
 
 from payment_demo.metrics import RequestDurations
 
@@ -11,7 +12,7 @@ def _durations():
 
 def _served_metrics(durations):
     app = FastAPI()
-    app.add_route("/metrics", durations.endpoint())
+    app.router.routes.append(Route("/metrics", durations.endpoint()))
     return TestClient(app).get("/metrics").text.splitlines()
 
 
