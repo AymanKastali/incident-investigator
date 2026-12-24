@@ -20,8 +20,9 @@ x-log-limit: &log-limit
 
 x-demo-service: &demo-service
   <<: *hardening
-  build: ./demo
+  # Only provider builds it. When each service did, every "make up" replaced all four containers.
   image: payment-demo:local
+  pull_policy: never
   init: true
   logging: *log-limit
   restart: unless-stopped
@@ -163,6 +164,8 @@ services:
 
   provider:
     <<: *demo-service
+    build: ./demo
+    pull_policy: build
     command: provider
     environment:
       OUTAGE_MARKER: /run/outage/started
