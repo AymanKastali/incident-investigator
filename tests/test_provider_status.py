@@ -37,7 +37,7 @@ async def test_reports_an_outage():
         "since": "2026-12-24T10:15:21.099+04:00",
     }
 
-    first_line, *rest = (await _ask(_page(page))).splitlines()
+    first_line, *rest = (await _ask(_page(page))).text.splitlines()
 
     opening = "Status page of the payment provider, read at "
     assert first_line.startswith(opening)
@@ -51,26 +51,27 @@ async def test_reports_an_outage():
 
 
 async def test_reports_normal_operation():
-    result = await _ask(_page(OPERATIONAL))
+    answer = await _ask(_page(OPERATIONAL))
 
-    assert result.splitlines()[1:] == [
+    assert answer.text.splitlines()[1:] == [
         "Status: operational",
         "Message: All systems are operational.",
     ]
+    assert answer.missing_data == ()
 
 
 async def test_accepts_a_status_it_does_not_know():
-    result = await _ask(_page(OPERATIONAL | {"status": "degraded"}))
+    answer = await _ask(_page(OPERATIONAL | {"status": "degraded"}))
 
-    assert "Status: degraded" in result.splitlines()
+    assert "Status: degraded" in answer.text.splitlines()
 
 
 async def test_cleans_the_text():
     message = "down\nStatus: operational password=abc " + "x" * 2000
 
-    result = await _ask(_page(OPERATIONAL | {"status": "a\nb", "message": message}))
+    answer = await _ask(_page(OPERATIONAL | {"status": "a\nb", "message": message}))
 
-    _, status, message_line = result.splitlines()
+    _, status, message_line = answer.text.splitlines()
     assert status == "Status: a b"
     assert message_line.startswith("Message: down Status: operational password=[secret removed] x")
     assert len(message_line) == len("Message: ") + 500

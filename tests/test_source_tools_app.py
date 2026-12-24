@@ -10,6 +10,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from incident_investigator.json_logging import configure_logging
 from incident_investigator.source_tools.app import Sources, create_app
+from incident_investigator.source_tools.tool_answer import MISSING_DATA_KEY
 
 pytestmark = pytest.mark.anyio
 
@@ -130,6 +131,16 @@ async def test_each_tool_answers(demo_reader_url, tool, arguments, first_words):
 
     assert not result.is_error
     assert text_of(result).startswith(first_words)
+    assert MISSING_DATA_KEY in result.meta
+    assert isinstance(result.meta[MISSING_DATA_KEY], list)
+
+
+async def test_sends_missing_data():
+    async with mcp_client() as client:
+        result = await client.call_tool("get_request_metrics", LOGS)
+
+    (missing,) = result.meta[MISSING_DATA_KEY]
+    assert missing.startswith("The metrics of payments are incomplete in 10 of 10 steps, from ")
 
 
 async def test_passes_every_argument_on():

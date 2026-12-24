@@ -35,9 +35,9 @@ async def test_lists_deploys_newest_first(record_deploy, demo_reader_url):
     record_deploy("checkout", "2.0.0", 20)
     record_deploy("checkout", "too-late", 61)
 
-    result = await list_deploys(demo_reader_url, PERIOD)
+    answer = await list_deploys(demo_reader_url, PERIOD)
 
-    assert result.splitlines() == [
+    assert answer.text.splitlines() == [
         f"Deploys of checkout and payments from {PERIOD}",
         "2026-12-24T06:20:00.000Z checkout 2.0.0",
         "2026-12-24T06:10:00.000Z payments 1.4.2",
@@ -46,16 +46,17 @@ async def test_lists_deploys_newest_first(record_deploy, demo_reader_url):
 
 @pytest.mark.usefixtures("record_deploy")
 async def test_says_when_there_were_none(demo_reader_url):
-    result = await list_deploys(demo_reader_url, PERIOD)
+    answer = await list_deploys(demo_reader_url, PERIOD)
 
-    assert result.splitlines()[1:] == ["No deploys were recorded in this period."]
+    assert answer.text.splitlines()[1:] == ["No deploys were recorded in this period."]
+    assert answer.missing_data == ()
 
 
 async def test_shows_20_and_says_how_many_there_are(record_deploy, demo_reader_url):
     for number in range(23):
         record_deploy("payments", f"1.0.{number}", number)
 
-    _, summary, *deploys = (await list_deploys(demo_reader_url, PERIOD)).splitlines()
+    _, summary, *deploys = (await list_deploys(demo_reader_url, PERIOD)).text.splitlines()
 
     assert summary == "23 deploys; the 20 newest follow"
     assert len(deploys) == 20
@@ -66,9 +67,9 @@ async def test_shows_20_and_says_how_many_there_are(record_deploy, demo_reader_u
 async def test_cleans_the_version(record_deploy, demo_reader_url):
     record_deploy("payments", "1.4.2\npassword=abc", 10)
 
-    result = await list_deploys(demo_reader_url, PERIOD)
+    answer = await list_deploys(demo_reader_url, PERIOD)
 
-    assert result.splitlines()[1:] == [
+    assert answer.text.splitlines()[1:] == [
         "2026-12-24T06:10:00.000Z payments 1.4.2 password=[secret removed]"
     ]
 

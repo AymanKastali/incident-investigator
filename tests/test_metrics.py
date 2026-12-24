@@ -22,6 +22,7 @@ class FakePrometheus:
         self.requests_per_second = {success: 1.9, "failed": 0.1}
         self.average_seconds = {success: 0.021, "failed": 2.003}
         self.up = 1
+        self.steps_without_up = set()
         self.queries = []
 
     def __call__(self, request):
@@ -32,7 +33,14 @@ class FakePrometheus:
         step = int(params["step"].removesuffix("ms")) / 1000
         moments = [first + number * step for number in range(round((last - first) / step) + 1)]
         result = [
-            {"metric": labels, "values": [[round(moment, 3), str(value)] for moment in moments]}
+            {
+                "metric": labels,
+                "values": [
+                    [round(moment, 3), str(value)]
+                    for number, moment in enumerate(moments, start=1)
+                    if "up{" not in params["query"] or number not in self.steps_without_up
+                ],
+            }
             for labels, value in self._series(params["query"])
             if value is not None
         ]
@@ -54,12 +62,16 @@ class FakePrometheus:
 async def _ask(handler, period=TEN_MINUTES, service=Service.CHECKOUT):
     transport = httpx2.MockTransport(handler)
     async with httpx2.AsyncClient(transport=transport, base_url="http://prometheus") as prometheus:
-        result = await get_request_metrics(prometheus, service, period)
-    return result.splitlines()
+        return await get_request_metrics(prometheus, service, period)
+
+
+async def _ask_for_lines(handler, period=TEN_MINUTES, service=Service.CHECKOUT):
+    answer = await _ask(handler, period, service)
+    return answer.text.splitlines()
 
 
 async def test_reports_each_step():
-    first_line, *steps = await _ask(FakePrometheus())
+    first_line, *steps = await _ask_for_lines(FakePrometheus())
 
     assert first_line == (
         "Requests of checkout from 2026-12-24T11:50:00.099Z to 2026-12-24T12:00:00.099Z,"
@@ -76,7 +88,7 @@ async def test_reports_each_step():
 async def test_payments_uses_its_own_metric_and_outcome():
     prometheus = FakePrometheus(success="succeeded")
 
-    _, step, *_ = await _ask(prometheus, service=Service.PAYMENTS)
+    _, step, *_ = await _ask_for_lines(prometheus, service=Service.PAYMENTS)
 
     assert "when succeeded" in step
     assert any("payments_charge_duration_seconds_count" in query for query in prometheus.queries)
@@ -101,7 +113,7 @@ async def test_payments_uses_its_own_metric_and_outcome():
 async def test_a_short_period_has_fewer_steps(seconds, covered, step_count):
     period = Period(END - timedelta(seconds=seconds), END)
 
-    described_period, *steps = await _ask(FakePrometheus(), period)
+    described_period, *steps = await _ask_for_lines(FakePrometheus(), period)
 
     assert described_period == f"Requests of checkout from {covered}"
     assert len(steps) == step_count
@@ -112,7 +124,7 @@ async def test_missing_measurements_are_no_data(missing):
     prometheus = FakePrometheus()
     prometheus.requests_per_second = missing
 
-    _, step, *_ = await _ask(prometheus)
+    _, step, *_ = await _ask_for_lines(prometheus)
 
     assert step.endswith("Z: no data; service readable")
 
@@ -121,7 +133,7 @@ async def test_no_requests_is_not_zero_percent_failed():
     prometheus = FakePrometheus()
     prometheus.requests_per_second = {"paid": 0, "failed": 0}
 
-    _, step, *_ = await _ask(prometheus)
+    _, step, *_ = await _ask_for_lines(prometheus)
 
     assert step.endswith("Z: no requests; service readable")
 
@@ -139,7 +151,7 @@ async def test_a_small_share_is_not_rounded_to_none_or_all(paid, failed, wording
     prometheus = FakePrometheus()
     prometheus.requests_per_second = {"paid": paid, "failed": failed}
 
-    _, step, *_ = await _ask(prometheus)
+    _, step, *_ = await _ask_for_lines(prometheus)
 
     assert wording in step
 
@@ -148,7 +160,7 @@ async def test_a_few_requests_are_not_rounded_to_none():
     prometheus = FakePrometheus()
     prometheus.requests_per_second = {"paid": 0.017, "failed": 0}
 
-    _, step, *_ = await _ask(prometheus)
+    _, step, *_ = await _ask_for_lines(prometheus)
 
     assert "Z: less than 0.1 requests/s, 0% failed" in step
 
@@ -167,7 +179,7 @@ async def test_says_whether_prometheus_could_read_the_service(up, wording):
     prometheus = FakePrometheus()
     prometheus.up = up
 
-    _, step, *_ = await _ask(prometheus)
+    _, step, *_ = await _ask_for_lines(prometheus)
 
     assert step.endswith(f"; {wording}")
 
@@ -190,3 +202,51 @@ async def test_a_failing_prometheus_is_a_failed_check(handler, reason):
         await _ask(handler)
 
     assert str(caught.value) == f"Could not check the metrics: {reason}"
+
+
+@pytest.mark.parametrize(
+    ("rates", "up"),
+    [
+        ({"paid": None, "failed": None}, 1),
+        ({"paid": 1, "failed": None}, 1),
+        ({"paid": None, "failed": 1}, 1),
+        ({"paid": 1, "failed": 0}, 0),
+        ({"paid": 1, "failed": 0}, 0.5),
+        ({"paid": 1, "failed": 0}, 0.999),
+        ({"paid": 1, "failed": 0}, None),
+    ],
+)
+async def test_incomplete_metrics_are_missing_data(rates, up):
+    prometheus = FakePrometheus()
+    prometheus.requests_per_second = rates
+    prometheus.up = up
+
+    answer = await _ask(prometheus)
+
+    (missing,) = answer.missing_data
+    assert missing == (
+        "The metrics of checkout are incomplete in 10 of 10 steps,"
+        " from 2026-12-24T11:50:00.099Z to 2026-12-24T12:00:00.099Z."
+    )
+
+
+async def test_missing_data_names_only_the_affected_stretch():
+    prometheus = FakePrometheus()
+    prometheus.steps_without_up = {3, 5}
+
+    answer = await _ask(prometheus)
+
+    (missing,) = answer.missing_data
+    assert missing == (
+        "The metrics of checkout are incomplete in 2 of 10 steps,"
+        " from 2026-12-24T11:52:00.099Z to 2026-12-24T11:55:00.099Z."
+    )
+
+
+async def test_no_requests_is_not_missing_data():
+    prometheus = FakePrometheus()
+    prometheus.requests_per_second = {"paid": 0, "failed": 0}
+
+    answer = await _ask(prometheus)
+
+    assert answer.missing_data == ()
