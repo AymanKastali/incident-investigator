@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -332,7 +333,7 @@ def _failed_worker_gap(worker):
 
 
 async def test_a_closed_database_is_a_gap(run_worker, ollama, capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     ollama.answer_each_step()
     engine = create_async_engine("postgresql+psycopg://user:hunter2@127.0.0.1:1/none")
 
@@ -344,7 +345,7 @@ async def test_a_closed_database_is_a_gap(run_worker, ollama, capsys):
 
 
 async def test_an_unexpected_error_is_a_gap(run_worker, source_tools, ollama, capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     ollama.answer_each_step(findings=lambda _: _raise(RuntimeError("password=abc")))
     source_tools.answer = lambda *_: CheckedAnswer("provider did not respond", ["no lines"])
 
@@ -394,7 +395,7 @@ async def test_hidden_instructions_stay_in_the_data(run_worker, source_tools, ol
 
 
 async def test_logs_one_entry_per_worker(run_worker, ollama, capsys):
-    configure_logging()
+    configure_logging(sys.stdout)
     ollama.answer_each_step(
         findings=_findings(["did not respond"], ["was not reachable", "is not there"])
     )

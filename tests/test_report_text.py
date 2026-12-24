@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 
-from incident_investigator.investigation.report_text import to_text
+from incident_investigator.investigation.report_text import format_report
 from incident_investigator.investigation.state import (
     Alert,
     Category,
@@ -64,7 +64,7 @@ def _text(outcome, findings=(), gaps=(), without_problems=()):
         gaps=list(gaps),
         workers_without_problems=list(without_problems),
     )
-    return to_text(report)
+    return format_report(report)
 
 
 def test_a_likely_cause():

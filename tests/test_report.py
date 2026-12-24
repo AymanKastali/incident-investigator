@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from incident_investigator.investigation.report import build_report
 from incident_investigator.investigation.state import (
@@ -19,6 +20,7 @@ from incident_investigator.investigation.state import (
     Inconclusive,
     InconclusiveReason,
     InvalidStateError,
+    InvestigatedAlert,
     LikelyCause,
     PossibleCause,
     ReportedFinding,
@@ -71,7 +73,7 @@ DRAFT = Draft(cause=CAUSE, explanation="It is down.", supporting_labels=["F1", "
 
 
 def _build(conclusion, results=RESULTS):
-    return build_report(INVESTIGATION, ALERT, results, conclusion)
+    return build_report(InvestigatedAlert(INVESTIGATION, ALERT, results), conclusion)
 
 
 @pytest.mark.parametrize(
@@ -150,8 +152,8 @@ def test_each_worker_must_have_one_result(results):
 
 
 def test_a_conclusion_needs_a_draft_or_a_reason():
-    with pytest.raises(InvalidStateError):
-        _build(Conclusion())
+    with pytest.raises(ValidationError):
+        Conclusion()
 
 
 def test_model_texts_are_cleaned():

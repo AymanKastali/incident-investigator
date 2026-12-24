@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 
 from incident_investigator.investigation.citations import evidence_label, find_cited_evidence
 from incident_investigator.investigation.language_model import ModelFailedError
@@ -30,14 +31,14 @@ if TYPE_CHECKING:
 
     from incident_investigator.evidence import Sessions
     from incident_investigator.investigation.state import (
-        Alert,
         Draft,
+        InvestigatedAlert,
         SourcedFinding,
-        WorkerResult,
     )
     from incident_investigator.investigation.workers import Dependencies
 
-# Twice what the instructions ask for, because the model stops in the middle of a word at a limit.
+_MOST_WORDS_PER_SENTENCE = 25
+# About twice as many words, because the model stops in the middle of a word at this limit.
 _LONGEST_JUDGEMENT_CHARACTERS = 300
 
 _INSTRUCTIONS = f"""\
@@ -50,7 +51,8 @@ what it states. It is not false because it uses other words for the same thing, 
 could be better chosen or because it leaves something out. Then say whether the evidence and the
 list of what could not be checked show this cause, and not only a symptom or another cause. That
 something happened before the failures does not show that it caused them. Write
-each comparison and the reason as one short sentence of at most 25 words. The reason is about the
+each comparison and the reason as one short sentence of at most {_MOST_WORDS_PER_SENTENCE} words. \
+The reason is about the
 cause.
 {CAUSE_DEFINITIONS}
 {UNTRUSTED_DATA_RULE}"""
@@ -64,9 +66,7 @@ class _NotJudgedError(Exception):
 
 async def judge_conclusion(
     dependencies: Dependencies,
-    investigation_id: UUID,
-    alert: Alert,
-    results: Sequence[WorkerResult],
+    investigated: InvestigatedAlert,
     conclusion: Conclusion,
 ) -> Conclusion:
     """Return the conclusion as it is if the judge accepts it, or with a reason against it.
@@ -77,30 +77,30 @@ async def judge_conclusion(
     if draft is None:
         return conclusion
     try:
-        return await _judge_draft(dependencies, investigation_id, alert, results, draft)
+        return await _judge_draft(dependencies, investigated, draft)
     except ModelFailedError:
         # Already logged by the call.
-        return _refuse(draft, InconclusiveReason.JUDGE_FAILED)
+        return _make_inconclusive(draft, InconclusiveReason.JUDGE_FAILED)
     except _NotJudgedError as error:
         logger.warning("draft not judged", reason=str(error))
-        return _refuse(draft, InconclusiveReason.JUDGE_FAILED)
+        return _make_inconclusive(draft, InconclusiveReason.JUDGE_FAILED)
     except Exception:
         logger.exception("judge failed")
-        return _refuse(draft, InconclusiveReason.JUDGE_FAILED)
+        return _make_inconclusive(draft, InconclusiveReason.JUDGE_FAILED)
 
 
 async def _judge_draft(
     dependencies: Dependencies,
-    investigation_id: UUID,
-    alert: Alert,
-    results: Sequence[WorkerResult],
+    investigated: InvestigatedAlert,
     draft: Draft,
 ) -> Conclusion:
-    all_findings = label_findings(results)
+    all_findings = label_findings(investigated.results)
     named_findings = {label: all_findings[label] for label in draft.supporting_labels}
-    evidence = await _read_evidence(dependencies.sessions, investigation_id, named_findings)
-    _refuse_if_too_long(evidence)
-    data = _describe_draft(evidence, results, draft, named_findings, alert)
+    evidence = await _read_evidence(
+        dependencies.sessions, investigated.investigation_id, named_findings
+    )
+    _require_fit_in_prompt(evidence)
+    data = _describe_draft(evidence, investigated, draft, named_findings)
     schema = _verdict_schema(draft.supporting_labels)
     verdict = await dependencies.model.ask(_INSTRUCTIONS, data, _VerdictAnswer, schema)
     return _apply_verdict(verdict, draft)
@@ -109,13 +109,18 @@ async def _judge_draft(
 async def _read_evidence(
     sessions: Sessions, investigation_id: UUID, findings: Mapping[str, SourcedFinding]
 ) -> list[EvidenceText]:
-    """Return each cited piece once. Raises _NotJudgedError if one does not exist."""
+    """Return each cited piece once. Raises _NotJudgedError if one cannot be read."""
     pieces: dict[int, EvidenceText] = {}
     citations = [
         citation for sourced in findings.values() for citation in sourced.finding.citations
     ]
     for citation in citations:
-        evidence = await find_cited_evidence(sessions, investigation_id, citation)
+        try:
+            evidence = await find_cited_evidence(sessions, investigation_id, citation)
+        except SQLAlchemyError:
+            message = "the cited evidence could not be read"
+            # Without the cause, because a connection error names the host.
+            raise _NotJudgedError(message) from None
         if evidence is None:
             message = "a cited piece of evidence does not exist"
             raise _NotJudgedError(message)
@@ -124,7 +129,7 @@ async def _read_evidence(
     return list(pieces.values())
 
 
-def _refuse_if_too_long(evidence: Sequence[EvidenceText]) -> None:
+def _require_fit_in_prompt(evidence: Sequence[EvidenceText]) -> None:
     character_count = sum(len(piece.content) for piece in evidence)
     if character_count > EVIDENCE_BUDGET_CHARACTERS:
         message = "the cited evidence is too long for the model to read"
@@ -133,19 +138,18 @@ def _refuse_if_too_long(evidence: Sequence[EvidenceText]) -> None:
 
 def _describe_draft(
     evidence: Sequence[EvidenceText],
-    results: Sequence[WorkerResult],
+    investigated: InvestigatedAlert,
     draft: Draft,
     findings: Mapping[str, SourcedFinding],
-    alert: Alert,
 ) -> str:
     return (
         f"{describe_evidence(evidence)}\n\n"
-        f"{describe_gaps(results)}\n\n"
+        f"{describe_gaps(investigated.results)}\n\n"
         "The conclusion to check:\n"
         f"Cause: {describe_cause(draft.cause)}\n"
         f"Explanation: {draft.explanation}\n"
         f"Cited findings:\n{describe_findings(findings)}\n\n"
-        f"{describe_alert(alert)}"
+        f"{describe_alert(investigated.alert)}"
     )
 
 
@@ -180,13 +184,15 @@ def _apply_verdict(verdict: _VerdictAnswer, draft: Draft) -> Conclusion:
     if false_findings:
         # Not the reason, because it is about the cause and can sound like approval.
         first_comparison = false_findings[0].comparison
-        return _refuse(draft, InconclusiveReason.FINDING_REJECTED_BY_JUDGE, first_comparison)
+        return _make_inconclusive(
+            draft, InconclusiveReason.FINDING_REJECTED_BY_JUDGE, first_comparison
+        )
     if not verdict.cause_supported:
-        return _refuse(draft, InconclusiveReason.CAUSE_REJECTED_BY_JUDGE, verdict.reason)
+        return _make_inconclusive(draft, InconclusiveReason.CAUSE_REJECTED_BY_JUDGE, verdict.reason)
     return Conclusion(draft=draft)
 
 
-def _refuse(
+def _make_inconclusive(
     draft: Draft, reason: InconclusiveReason, judge_reason: str | None = None
 ) -> Conclusion:
     return Conclusion(draft=draft, inconclusive_reason=reason, judge_reason=judge_reason)

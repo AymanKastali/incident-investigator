@@ -1,7 +1,6 @@
 """JSON logging for every process of the investigator."""
 
 import logging
-import sys
 from typing import TYPE_CHECKING
 
 import structlog
@@ -11,11 +10,8 @@ if TYPE_CHECKING:
     from typing import TextIO
 
 
-def configure_logging(output: TextIO | None = None) -> None:
-    """Write every log entry, the libraries' included, as one line of JSON.
-
-    Without an output it goes to standard output.
-    """
+def configure_logging(output: TextIO) -> None:
+    """Write every log entry, the libraries' included, as one line of JSON."""
     shared_processors = [
         # Adds what a step has bound, such as its investigation.
         structlog.contextvars.merge_contextvars,
@@ -36,7 +32,7 @@ def configure_logging(output: TextIO | None = None) -> None:
         ],
     )
 
-    handler = logging.StreamHandler(sys.stdout if output is None else output)
+    handler = logging.StreamHandler(output)
     handler.setFormatter(json_formatter)
     logging.basicConfig(handlers=[handler], level=logging.INFO, force=True)
 

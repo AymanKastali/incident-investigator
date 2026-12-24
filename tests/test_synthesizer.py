@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime
 
 import httpx
@@ -197,7 +198,7 @@ async def test_a_cause_that_is_not_backed_keeps_its_draft(draw):
     ],
 )
 async def test_a_failed_model_is_a_failed_synthesizer(draw, capsys, draft, details):
-    configure_logging()
+    configure_logging(sys.stdout)
 
     conclusion = await draw(draft, time_limit_seconds=0.5)
 

@@ -76,7 +76,7 @@ services:
     <<: *investigator-service
     profiles: [setup]
     command: migrate
-    environment:
+    environment: &investigator-database
       PGHOST: postgres
       PGUSER: investigator
       PGDATABASE: investigator
@@ -93,14 +93,11 @@ services:
     profiles: [investigate]
     command: investigate
     environment:
+      <<: *investigator-database
       SOURCE_TOOLS_TOKEN: ${SOURCE_TOOLS_TOKEN:?add it to .env, see .env.example}
       SOURCE_TOOLS_URL: http://source-tools:8000/mcp
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
-      PGHOST: postgres
-      PGUSER: investigator
-      PGDATABASE: investigator
-      PGPASSWORD: *investigator-password
     restart: "no"
 
   # Reads the live system for the investigator, over MCP. It does not wait for its sources and its

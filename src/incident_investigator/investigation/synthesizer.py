@@ -22,6 +22,7 @@ from incident_investigator.investigation.state import (
     Draft,
     InconclusiveReason,
     PossibleCause,
+    find_sources,
     label_findings,
 )
 
@@ -86,14 +87,15 @@ async def _draw_checked_conclusion(
     if not findings:
         return _without_draft(InconclusiveReason.NO_FINDINGS)
     data = _describe_results(findings, results, alert)
-    answer = await model.ask(_INSTRUCTIONS, data, _DraftAnswer, _draft_schema(list(findings)))
+    schema = _draft_schema(list(findings))
+    answer = await model.ask(_INSTRUCTIONS, data, _DraftAnswer, schema)
     if answer.cause == _INCONCLUSIVE:
         return _without_draft(InconclusiveReason.NO_CAUSE_FOUND)
     draft = answer.to_draft()
     unknown_labels = set(draft.supporting_labels) - findings.keys()
     if unknown_labels:
         return _without_draft(InconclusiveReason.INVENTED_REFERENCE)
-    sources = {findings[label].worker for label in draft.supporting_labels}
+    sources = find_sources(draft, findings)
     if not is_backed(draft.cause, sources, results):
         return Conclusion(
             draft=draft, inconclusive_reason=InconclusiveReason.NOT_BACKED_BY_NEEDED_SOURCE

@@ -20,7 +20,7 @@ from incident_investigator import database
 from incident_investigator.investigation.checkpoints import open_checkpointer
 from incident_investigator.investigation.investigator import Investigator
 from incident_investigator.investigation.language_model import LanguageModel, create_chat_model
-from incident_investigator.investigation.report_text import to_text
+from incident_investigator.investigation.report_text import format_report
 from incident_investigator.investigation.source_client import SourceTools, create_http_client
 from incident_investigator.investigation.state import Alert
 from incident_investigator.investigation.workers import Dependencies
@@ -73,7 +73,7 @@ def source_tools(
     provider_url: Annotated[str, typer.Option(envvar="PROVIDER_URL")],
 ) -> None:
     """Serve the read-only source tools over MCP."""
-    configure_logging()
+    configure_logging(sys.stdout)
     asyncio.run(
         _serve_source_tools(
             token=token,
@@ -161,7 +161,7 @@ def investigate(  # noqa: PLR0913 - each parameter is an option of the command
         summary=summary,
         started_at=started_at or datetime.now(UTC),
     )
-    connections = _Connections(
+    settings = _ServiceSettings(
         source_tools_token=source_tools_token,
         source_tools_url=source_tools_url,
         ollama_url=ollama_url,
@@ -171,18 +171,18 @@ def investigate(  # noqa: PLR0913 - each parameter is an option of the command
     with bound_contextvars(investigation_id=str(investigation_id)):
         logger.info("investigation started")
         try:
-            report = asyncio.run(_investigate(connections, investigation_id, received_alert))
+            report = asyncio.run(_investigate(settings, investigation_id, received_alert))
         except Exception as error:  # noqa: BLE001 - every failure ends without a report
             # Only its type, because a connection error names the host.
             logger.error("investigation failed", error=type(error).__name__)  # noqa: TRY400
             typer.echo("There is no report, because the investigation failed.", err=True)
             raise typer.Exit(code=1) from None
-    typer.echo(to_text(report))
+    typer.echo(format_report(report))
 
 
 @dataclass(frozen=True)
-class _Connections:
-    """Where an investigation reads and asks. The database comes from the environment."""
+class _ServiceSettings:
+    """How to reach the source tools and the model. The database comes from the environment."""
 
     source_tools_token: str
     source_tools_url: str
@@ -190,23 +190,23 @@ class _Connections:
     ollama_model: str
 
 
-async def _investigate(connections: _Connections, investigation_id: UUID, alert: Alert) -> Report:
-    async with _open_investigator(connections) as investigator:
+async def _investigate(settings: _ServiceSettings, investigation_id: UUID, alert: Alert) -> Report:
+    async with _open_investigator(settings) as investigator:
         return await investigator.start(investigation_id, alert)
 
 
 @asynccontextmanager
-async def _open_investigator(connections: _Connections) -> AsyncGenerator[Investigator]:
+async def _open_investigator(settings: _ServiceSettings) -> AsyncGenerator[Investigator]:
     # Without parameters in its errors, because they are evidence.
     engine = create_async_engine(database.DATABASE_URL_FROM_ENVIRONMENT, hide_parameters=True)
     try:
         async with (
-            create_http_client(connections.source_tools_token) as http,
+            create_http_client(settings.source_tools_token) as http,
             open_checkpointer(database.CONNECTION_STRING_FROM_ENVIRONMENT) as checkpointer,
         ):
-            chat = create_chat_model(connections.ollama_url, connections.ollama_model)
+            chat = create_chat_model(settings.ollama_url, settings.ollama_model)
             dependencies = Dependencies(
-                source_tools=SourceTools(http, connections.source_tools_url),
+                source_tools=SourceTools(http, settings.source_tools_url),
                 sessions=async_sessionmaker(engine),
                 model=LanguageModel(chat),
             )

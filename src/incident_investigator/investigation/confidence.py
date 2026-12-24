@@ -3,7 +3,13 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from incident_investigator.investigation.state import Category, Confidence, GapKind, Worker
+from incident_investigator.investigation.state import (
+    Category,
+    Confidence,
+    GapKind,
+    InvalidStateError,
+    Worker,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -76,7 +82,12 @@ def _has_missing_metrics(service: str, results: Sequence[WorkerResult]) -> bool:
 def confidence_in(
     cause: PossibleCause, sources: AbstractSet[Worker], results: Sequence[WorkerResult]
 ) -> Confidence:
-    """Return how sure a cause is that is backed by findings from these sources."""
+    """Return how sure a cause is that is backed by findings from these sources.
+
+    Raises InvalidStateError if they do not back it, because then it must not be named.
+    """
+    if not is_backed(cause, sources, results):
+        raise InvalidStateError
     rule = _SOURCE_RULES[cause.category]
     has_all_sources = rule.high_needs_all_of <= sources
     counted_sources = rule.needs_one_of | rule.high_needs_all_of
