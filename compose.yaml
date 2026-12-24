@@ -11,12 +11,33 @@ x-healthcheck-timing: &healthcheck-timing
   retries: 5
   start_period: 30s
 
+# Docker never rotates logs by default, and the demo's traffic never stops.
+x-demo-logging: &demo-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-demo-service: &demo-service
+  <<: *hardening
+  build: ./demo
+  image: payment-demo:local
+  init: true
+  logging: *demo-logging
+  restart: unless-stopped
+
+# The image has no curl.
+x-demo-http-healthcheck: &demo-http-healthcheck
+  <<: *healthcheck-timing
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+
+x-postgres-image: &postgres-image postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
 x-ollama-image: &ollama-image ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
 
 services:
   postgres:
     <<: *hardening
-    image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    image: *postgres-image
     user: postgres
     environment:
       POSTGRES_USER: investigator
@@ -65,6 +86,72 @@ services:
         condition: service_healthy
     restart: "no"
 
+  demo-postgres:
+    <<: *hardening
+    image: *postgres-image
+    user: postgres
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_DB: demo
+      POSTGRES_PASSWORD: &demo-password ${DEMO_POSTGRES_PASSWORD:?add it to .env, see .env.example}
+    volumes:
+      - demo_postgres_data:/var/lib/postgresql
+      - ./demo/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      <<: *healthcheck-timing
+      # Over TCP: the temporary server of the first-run setup listens only on the socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "demo"]
+    logging: *demo-logging
+    restart: unless-stopped
+
+  provider:
+    <<: *demo-service
+    command: provider
+    environment:
+      OUTAGE_MARKER: /run/outage/started
+    # In memory, so restarting the provider ends the outage.
+    tmpfs: /run/outage:uid=10001,gid=10001,mode=0700
+    healthcheck: *demo-http-healthcheck
+
+  payments:
+    <<: *demo-service
+    command: payments
+    environment:
+      PROVIDER_URL: http://provider:8000
+    healthcheck: *demo-http-healthcheck
+
+  checkout:
+    <<: *demo-service
+    command: checkout
+    environment:
+      PAYMENTS_URL: http://payments:8000
+      PGHOST: demo-postgres
+      PGUSER: demo
+      PGDATABASE: demo
+      PGPASSWORD: *demo-password
+    healthcheck: *demo-http-healthcheck
+    depends_on:
+      demo-postgres:
+        condition: service_healthy
+
+  traffic:
+    <<: *demo-service
+    command: traffic
+    environment:
+      CHECKOUT_URL: http://checkout:8000
+      HEARTBEAT_FILE: /tmp/last-order
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD-SHELL", "find /tmp/last-order -newermt '-10 seconds' | grep -q ."]
+    depends_on:
+      checkout:
+        condition: service_healthy
+      payments:
+        condition: service_healthy
+      provider:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   ollama_models:
+  demo_postgres_data:

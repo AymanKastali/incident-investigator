@@ -1,0 +1,80 @@
+"""The payments service: charges orders through the payment provider."""
+
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Literal
+from uuid import UUID
+
+import httpx2
+import structlog
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+from payment_demo.amounts import AmountCents
+from payment_demo.logs import milliseconds_since
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+logger = structlog.get_logger()
+
+
+class PaymentRequest(BaseModel):
+    order_id: UUID
+    amount_cents: AmountCents
+
+
+class PaymentSucceeded(BaseModel):
+    status: Literal["succeeded"] = "succeeded"
+
+
+@dataclass(frozen=True)
+class ChargeFailure:
+    """Why the provider did not accept a charge."""
+
+    reason: str
+    details: dict[str, str | int] = field(default_factory=dict)
+
+
+def create_app(provider: httpx2.AsyncClient) -> FastAPI:
+    """Build the payments API. It closes the provider client when it shuts down."""
+
+    @asynccontextmanager
+    async def close_provider_on_shutdown(_app: FastAPI) -> AsyncGenerator[None]:
+        async with provider:
+            yield
+
+    app = FastAPI(title="Payments", lifespan=close_provider_on_shutdown)
+
+    @app.post("/payments")
+    async def pay(payment: PaymentRequest) -> PaymentSucceeded:
+        started = time.perf_counter()
+        failure = await _charge(provider, payment)
+        order_logger = logger.bind(
+            order_id=str(payment.order_id), duration_ms=milliseconds_since(started)
+        )
+        if failure is not None:
+            order_logger.error(failure.reason, **failure.details)
+            raise HTTPException(HTTPStatus.BAD_GATEWAY, "payment failed")
+        order_logger.info("payment succeeded")
+        return PaymentSucceeded()
+
+    @app.get("/health")
+    async def health() -> None:
+        """Answer 200 while the service is running, whatever state the provider is in."""
+
+    return app
+
+
+async def _charge(provider: httpx2.AsyncClient, payment: PaymentRequest) -> ChargeFailure | None:
+    try:
+        response = await provider.post("/charges", json=payment.model_dump(mode="json"))
+    except httpx2.TimeoutException:
+        return ChargeFailure("provider did not respond")
+    except httpx2.TransportError as error:
+        return ChargeFailure("provider could not be reached", {"error": type(error).__name__})
+    if not response.is_success:
+        return ChargeFailure("provider returned an error", {"status_code": response.status_code})
+    return None

@@ -2,7 +2,7 @@
 
 Multi-agent incident investigator built with LangGraph: a planner, parallel workers and a judge find the likely cause of an outage, even when a worker fails.
 
-**Status:** only the foundation exists so far: the Python project, its checks, the container image, and a Compose stack with PostgreSQL and a local model. No agent is built yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
+**Status:** the foundation and the demo payment system exist: a small shop under constant traffic whose payment provider can be broken on command, next to a local model. No agent is built yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
 
 ## Prerequisites
 
@@ -16,11 +16,17 @@ Multi-agent incident investigator built with LangGraph: a planner, parallel work
 
 ```bash
 make install   # dependencies and git hooks
-make check     # lockfile, format, lint, Compose file, types and tests
-make up        # start PostgreSQL and Ollama, and check the model runs on the GPU
+make check     # lockfiles, format, lint, Compose file, types and tests; needs a running Docker Engine
+make up        # start every service, and check the model runs on the GPU
 ```
 
-The first `make up` downloads the model (6.6 GB) and writes a random database password to `.env`. Later starts reuse both.
+The first `make up` downloads the model (6.6 GB) and writes random database passwords to `.env`. Later starts reuse both.
+
+If your `.env` is older than the demo payment system, `make up` stops and asks for `DEMO_POSTGRES_PASSWORD`. Add it once:
+
+```bash
+echo "DEMO_POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
+```
 
 | Command | Does |
 |---|---|
@@ -30,6 +36,26 @@ The first `make up` downloads the model (6.6 GB) and writes a random database pa
 | `make down` | Stops the services and keeps their data |
 
 No ports are published. To open the database, run `docker --context default compose exec postgres psql -U investigator`.
+
+## The demo payment system
+
+Something real to investigate, in [`demo/`](demo). It shares no code with the investigator.
+
+```
+traffic -> checkout -> payments -> provider (a fake third party with a status page)
+               |
+               +--> demo-postgres
+```
+
+Traffic places 2 orders a second. During an outage the provider stops answering charges, so orders fail, payments logs `provider did not respond`, and the provider's status page reports the outage.
+
+| Command | Does |
+|---|---|
+| `make break-provider` | Starts an outage |
+| `make restore-provider` | Ends it |
+| `make record-deploy SERVICE=payments VERSION=1.4.2` | Adds a deploy of `checkout` or `payments` to the deploy history. Nothing restarts |
+
+Orders pile up while the demo runs, about 170,000 a day. To start over, run `make down`, then `docker --context default volume rm incident-investigator_demo_postgres_data`.
 
 ## Use another model
 
