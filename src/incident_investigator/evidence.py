@@ -58,7 +58,8 @@ async def save_evidence(
         arguments=arguments_without_secrets,
         content=content,
     )
-    async with sessions.begin() as session:
+    # Without expiry, so that the caller can read the evidence after the session has closed.
+    async with sessions(expire_on_commit=False) as session, session.begin():
         session.add(evidence)
     return evidence
 

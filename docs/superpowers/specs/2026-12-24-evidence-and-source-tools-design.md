@@ -43,7 +43,7 @@ New libraries, checked on 2026-12-24: `mcp` 2.4.1, `httpx2` 2.18.2, `psycopg[bin
 **Arguments**
 
 - Service is `checkout` or `payments`. Level is `info`, `warn`, `error`, `critical` or `unknown`, as Loki detects it: it turns `warning` into `warn`. A crash message that is not JSON is usually `unknown`.
-- A period is a start and an optional end, both with a time zone. Without an end it runs until now. It is refused if it ends before it starts, ends in the future or is longer than 24 hours.
+- A period is a start and an optional end, both with a time zone. Without an end it runs until now. It is refused if it ends before it starts, ends in the future, is longer than 24 hours or falls outside the years 1 to 9999 in UTC.
 - The search text has 1 to 200 characters and no control characters. It is matched exactly and case-sensitively. It is escaped before it goes into the log query, so it cannot change the query.
 - A refused argument is a tool error that says what is allowed, so the model can correct itself.
 

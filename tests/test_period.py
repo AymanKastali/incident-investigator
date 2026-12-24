@@ -44,8 +44,20 @@ def test_exactly_24_hours_is_accepted():
         pytest.param(
             datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14))),
             None,
-            "at most 24 hours",
-            id="year-1-east-of-utc",
+            "years 1 to 9999",
+            id="start-before-year-1-in-utc",
+        ),
+        pytest.param(
+            NOW - HOUR,
+            datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5))),
+            "years 1 to 9999",
+            id="end-before-year-1-in-utc",
+        ),
+        pytest.param(
+            datetime(1, 1, 1, 0, tzinfo=timezone(timedelta(hours=5))),
+            datetime(1, 1, 1, 1, tzinfo=timezone(timedelta(hours=5))),
+            "years 1 to 9999",
+            id="both-before-year-1-in-utc",
         ),
     ],
 )

@@ -16,6 +16,7 @@ from incident_investigator.source_tools.period import RefusedArgumentError
 if TYPE_CHECKING:
     from mcp.server.mcpserver import Context
     from mcp.types import CallToolResult, InputRequiredResult
+    from pydantic_core import ErrorDetails
 
 _MAX_CALLS_AT_ONCE = 8
 
@@ -109,7 +110,9 @@ def _explain(error: ToolError) -> str:
 def _explain_invalid_arguments(error: ValidationError) -> str:
     """Name each argument and what is allowed, but not the value that was sent."""
     problems = error.errors(include_url=False, include_context=False, include_input=False)
-    return "; ".join(
-        f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
-        for problem in problems
-    )
+    return "; ".join(_describe_problem(problem) for problem in problems)
+
+
+def _describe_problem(problem: ErrorDetails) -> str:
+    argument_name = ".".join(str(part) for part in problem["loc"])
+    return f"{argument_name}: {problem['msg']}"

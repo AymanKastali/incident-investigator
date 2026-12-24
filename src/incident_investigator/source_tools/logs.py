@@ -3,8 +3,8 @@
 import json
 import math
 from collections import Counter
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
@@ -12,7 +12,8 @@ from pydantic import BaseModel
 
 from incident_investigator.source_tools.failures import checking
 from incident_investigator.source_tools.outside_text import clean_outside_text
-from incident_investigator.source_tools.period import Period, format_time
+from incident_investigator.source_tools.period import EPOCH, Period, format_time
+from incident_investigator.source_tools.query_api import Answer, fetch_results
 
 if TYPE_CHECKING:
     import httpx2
@@ -24,7 +25,6 @@ _MAX_EVENTS = 20
 
 _SOURCE = "the logs"
 _NO_EVENT_NAME = "(no event name, for example a line that is not JSON)"
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class LogLevel(StrEnum):
@@ -67,10 +67,10 @@ async def search_logs(
         collected = await logs.summarize_collected()
         if collected is None:
             return f"{first_line}\n{_describe_collected(service, collected)}"
-        filters = _line_filters(level, text)
-        matching_count = await logs.count_lines(filters)
-        oldest_lines = await logs.read_lines(filters, "forward", _MAX_LINES)
-        unknown_level_count = await _count_left_out_unknown_level(logs, level, text)
+        line_filter = _LineFilter(level, text)
+        matching_count = await logs.count_lines(line_filter)
+        oldest_lines = await logs.read_lines(line_filter, "forward", _MAX_LINES)
+        unknown_level_count = await _count_left_out_unknown_level(logs, line_filter)
     return "\n".join(
         [
             first_line,
@@ -82,21 +82,33 @@ async def search_logs(
     )
 
 
-async def _count_left_out_unknown_level(
-    logs: _ServiceLogs, level: LogLevel | None, text: str | None
-) -> int:
+async def _count_left_out_unknown_level(logs: _ServiceLogs, line_filter: _LineFilter) -> int:
     """Count the lines that only the level kept out of a search, because Loki found no level."""
-    if level is None or level is LogLevel.UNKNOWN:
+    if line_filter.level in (None, LogLevel.UNKNOWN):
         return 0
-    return await logs.count_lines(_line_filters(LogLevel.UNKNOWN, text))
+    unknown_level_filter = replace(line_filter, level=LogLevel.UNKNOWN)
+    return await logs.count_lines(unknown_level_filter)
 
 
-def _line_filters(level: LogLevel | None, text: str | None) -> str:
-    level_filter = "" if level is None else f' | detected_level="{level}"'
-    # JSON escapes quotes and backslashes the way Loki's query language expects, but not the
-    # surrogate pairs it would write for an emoji.
-    text_filter = "" if text is None else f" |= {json.dumps(text, ensure_ascii=False)}"
-    return level_filter + text_filter
+@dataclass(frozen=True)
+class _LineFilter:
+    """Which lines to look at. Without a level or a text, every line."""
+
+    level: LogLevel | None = None
+    text: str | None = None
+
+    def to_query(self) -> str:
+        """Return the filter in Loki's query language, to follow a selector."""
+        level_filter = "" if self.level is None else f' | detected_level="{self.level}"'
+        # JSON escapes quotes and backslashes the way Loki's query language expects, but not the
+        # surrogate pairs it would write for an emoji.
+        text_filter = (
+            "" if self.text is None else f" |= {json.dumps(self.text, ensure_ascii=False)}"
+        )
+        return level_filter + text_filter
+
+
+_EVERY_LINE = _LineFilter()
 
 
 @dataclass(frozen=True)
@@ -129,17 +141,16 @@ class _ServiceLogs:
 
     async def summarize_collected(self) -> _CollectedLines | None:
         """Return None if nothing was collected."""
-        first_lines = await self.read_lines("", "forward", 1)
-        last_lines = await self.read_lines("", "backward", 1)
+        first_lines = await self.read_lines(_EVERY_LINE, "forward", 1)
+        last_lines = await self.read_lines(_EVERY_LINE, "backward", 1)
         if not first_lines or not last_lines:
             return None
-        return _CollectedLines(
-            await self.count_lines(""), first_lines[0].logged_at, last_lines[0].logged_at
-        )
+        line_count = await self.count_lines(_EVERY_LINE)
+        return _CollectedLines(line_count, first_lines[0].logged_at, last_lines[0].logged_at)
 
-    async def count_lines(self, filters: str) -> int:
+    async def count_lines(self, line_filter: _LineFilter) -> int:
         counts = await self._query_counts(
-            f"sum(count_over_time({self._selector}{filters} {self._range}))"
+            f"sum(count_over_time({self._selector}{line_filter.to_query()} {self._range}))"
         )
         return sum(sample.count for sample in counts)
 
@@ -152,18 +163,21 @@ class _ServiceLogs:
         )
         lines_by_event: Counter[_Event] = Counter()
         for sample in counts:
-            event = _Event(sample.metric.detected_level, sample.metric.event or None)
+            # An event name that is empty counts as none.
+            event_name = sample.metric.event or None
+            event = _Event(sample.metric.detected_level, event_name)
             lines_by_event[event] += sample.count
         return lines_by_event
 
     async def read_lines(
-        self, filters: str, direction: Literal["forward", "backward"], limit: int
+        self, line_filter: _LineFilter, direction: Literal["forward", "backward"], limit: int
     ) -> list[_LogLine]:
         """Read lines in time order: the oldest ones going forward, the newest going backward."""
-        response = await self.loki.get(
+        streams = await fetch_results(
+            self.loki,
             "/loki/api/v1/query_range",
-            params={
-                "query": self._selector + filters,
+            {
+                "query": self._selector + line_filter.to_query(),
                 # One nanosecond later than the period, because here Loki includes the start and
                 # not the end. In a count it does the opposite.
                 "start": _to_nanoseconds(self.period.start) + 1,
@@ -171,23 +185,22 @@ class _ServiceLogs:
                 "direction": direction,
                 "limit": limit,
             },
+            Answer[_LogStream],
         )
-        response.raise_for_status()
-        answer = _LinesAnswer.model_validate_json(response.content)
         lines = [
             _LogLine(_from_nanoseconds(logged_at), stream.stream.detected_level, text)
-            for stream in answer.data.result
+            for stream in streams
             for logged_at, text in stream.values
         ]
         return sorted(lines, key=lambda line: line.logged_at)
 
     async def _query_counts(self, query: str) -> list[_CountSample]:
-        response = await self.loki.get(
+        return await fetch_results(
+            self.loki,
             "/loki/api/v1/query",
-            params={"query": query, "time": _to_nanoseconds(self.period.end)},
+            {"query": query, "time": _to_nanoseconds(self.period.end)},
+            Answer[_CountSample],
         )
-        response.raise_for_status()
-        return _CountsAnswer.model_validate_json(response.content).data.result
 
     @property
     def _selector(self) -> str:
@@ -202,12 +215,12 @@ class _ServiceLogs:
 
 def _to_nanoseconds(moment: datetime) -> int:
     # In whole numbers, because a float cannot hold today's date in nanoseconds.
-    microseconds = (moment - _EPOCH) // timedelta(microseconds=1)
+    microseconds = (moment - EPOCH) // timedelta(microseconds=1)
     return microseconds * 1000
 
 
 def _from_nanoseconds(nanoseconds: int) -> datetime:
-    return _EPOCH + timedelta(microseconds=nanoseconds // 1000)
+    return EPOCH + timedelta(microseconds=nanoseconds // 1000)
 
 
 def _describe_collected(service: Service, collected: _CollectedLines | None) -> str:
@@ -223,13 +236,19 @@ def _describe_collected(service: Service, collected: _CollectedLines | None) -> 
 def _describe_events(event_counts: Counter[_Event]) -> list[str]:
     most_frequent = event_counts.most_common(_MAX_EVENTS)
     shown = [f"{count} x {_describe_event(event)}" for event, count in most_frequent]
-    hidden_events = len(event_counts) - len(most_frequent)
-    if hidden_events == 0:
+    hidden_event_count = len(event_counts) - len(most_frequent)
+    if hidden_event_count == 0:
         return shown
-    hidden_lines = event_counts.total() - sum(count for _, count in most_frequent)
-    hidden_wording = "1 more event" if hidden_events == 1 else f"{hidden_events} more events"
-    verb = "is" if hidden_events == 1 else "are"
-    return [*shown, f"{hidden_wording} with {_line_count(hidden_lines)} {verb} not shown"]
+    shown_line_count = sum(count for _, count in most_frequent)
+    hidden_line_count = event_counts.total() - shown_line_count
+    return [*shown, _describe_hidden_events(hidden_event_count, hidden_line_count)]
+
+
+def _describe_hidden_events(event_count: int, line_count: int) -> str:
+    lines = _line_count(line_count)
+    if event_count == 1:
+        return f"1 more event with {lines} is not shown"
+    return f"{event_count} more events with {lines} are not shown"
 
 
 def _describe_event(event: _Event) -> str:
@@ -263,8 +282,8 @@ def _line_count(count: int) -> str:
 
 
 class _EventLabels(BaseModel):
-    # Loki leaves out a label that is empty.
-    event: str = ""
+    # Loki leaves out the label of a line without an event name, but sends one that is empty.
+    event: str | None = None
     detected_level: str = LogLevel.UNKNOWN
 
 
@@ -278,14 +297,6 @@ class _CountSample(BaseModel):
         return count
 
 
-class _CountsResult(BaseModel):
-    result: list[_CountSample]
-
-
-class _CountsAnswer(BaseModel):
-    data: _CountsResult
-
-
 class _StreamLabels(BaseModel):
     detected_level: str = LogLevel.UNKNOWN
 
@@ -293,11 +304,3 @@ class _StreamLabels(BaseModel):
 class _LogStream(BaseModel):
     stream: _StreamLabels
     values: list[tuple[int, str]]
-
-
-class _LinesResult(BaseModel):
-    result: list[_LogStream]
-
-
-class _LinesAnswer(BaseModel):
-    data: _LinesResult

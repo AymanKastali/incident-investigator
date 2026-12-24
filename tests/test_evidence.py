@@ -13,7 +13,7 @@ INVESTIGATION = uuid4()
 @pytest.fixture
 async def sessions(migrated_database_url):
     engine = create_async_engine(migrated_database_url)
-    yield async_sessionmaker(engine, expire_on_commit=False)
+    yield async_sessionmaker(engine)
     await engine.dispose()
 
 
