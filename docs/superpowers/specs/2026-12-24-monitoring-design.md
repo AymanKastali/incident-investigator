@@ -86,7 +86,7 @@ What remains: inspecting a container shows its environment, passwords included, 
 ## Running it
 
 - `make up` starts monitoring with everything else.
-- **Grafana is the only published port**, at `127.0.0.1:3000`. Its password is `GRAFANA_ADMIN_PASSWORD`: generated with the others when `.env` is missing, and added by hand once to an existing `.env`. Compose stops and names it if it is missing. Grafana applies it only when its volume is first created.
+- **Grafana is the only published port**, at `127.0.0.1:3000`. Its password is `GRAFANA_ADMIN_PASSWORD`: generated with the others when `.env` is missing, and added by hand once to an existing `.env`. Compose stops and names it if it is missing. Grafana applies it only when its volume is first created. So, as with the databases, `make up` refuses to generate a new `.env` while that volume exists.
 - Metrics and logs are kept for 7 days. Prometheus, Alertmanager, Loki, Alloy and Grafana each have a volume, so `make down` keeps their data.
 - The services use the existing hardening, log size limit and restart policy. Alloy's image runs as root by default, so it is set to its own `alloy` user. The proxy runs as root without any capabilities, because the socket's group differs between machines.
 - Usage reporting, update checks and Grafana's plugin downloads are turned off, so nothing calls out while running.

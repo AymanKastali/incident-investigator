@@ -2,9 +2,12 @@
 # Docker Desktop cannot give containers the GPU, so every docker command uses the native engine.
 export DOCKER_CONTEXT ?= default
 # Must match the project and volume names in compose.yaml.
-DATABASE_VOLUMES := incident-investigator_postgres_data incident-investigator_demo_postgres_data
+PASSWORD_VOLUMES := incident-investigator_postgres_data incident-investigator_demo_postgres_data incident-investigator_grafana_data
+PASSWORDS := POSTGRES_PASSWORD DEMO_POSTGRES_PASSWORD GRAFANA_ADMIN_PASSWORD
 # These need no password, so they still work when .env is lost.
 COMPOSE_WITHOUT_SECRETS := docker compose --env-file .env.example
+# Builds first, so a changed image version is never checked with the old image.
+RUN_ALONE := $(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --build
 .DELETE_ON_ERROR:
 .PHONY: help install format lint typecheck test check-monitoring check build up down logs break-provider restore-provider record-deploy
 
@@ -25,7 +28,7 @@ lint: ## Check the lockfiles, formatting, lint rules and the compose file (no fi
 	uv lock --check --directory demo
 	uv run ruff format --check .
 	uv run ruff check .
-	$(COMPOSE_WITHOUT_SECRETS) config --quiet
+	$(COMPOSE_WITHOUT_SECRETS) --profile setup config --quiet
 
 typecheck: ## Type-check the source and tests
 	uv run ty check
@@ -37,11 +40,11 @@ test: ## Run the tests (needs a running Docker Engine)
 	DOCKER_HOST=$$(docker context inspect $(DOCKER_CONTEXT) --format '{{.Endpoints.docker.Host}}') uv run --directory demo pytest
 
 check-monitoring: ## Validate the monitoring configuration and test the alert rules
-	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
-	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
-	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml
-	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps loki -config.file=/etc/loki/loki.yml -verify-config
-	$(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps alloy validate /etc/alloy/config.alloy
+	$(RUN_ALONE) --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+	$(RUN_ALONE) --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
+	$(RUN_ALONE) --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml
+	$(RUN_ALONE) loki -config.file=/etc/loki/loki.yml -verify-config
+	$(RUN_ALONE) alloy validate /etc/alloy/config.alloy
 
 check: lint typecheck test check-monitoring ## Everything the pre-push hook runs
 
@@ -49,9 +52,9 @@ build: ## Build the investigator image
 	docker build --tag incident-investigator:local .
 
 # Two steps, because "up --wait" reports failure when a one-shot service exits, even with code 0.
+# The "setup" profile keeps model-setup out of the first step.
 up: .env ## Start the services, download the model if missing and check it runs on the GPU
-	docker compose up -d --build --wait postgres ollama demo-postgres provider payments checkout traffic \
-		prometheus alertmanager docker-proxy loki alloy grafana
+	docker compose up -d --build --wait
 	docker compose run --rm model-setup
 
 down: ## Stop the services (their data is kept)
@@ -71,11 +74,11 @@ record-deploy: ## Add a deploy to the demo's history: SERVICE=payments VERSION=1
 
 .env:
 	@volumes=$$(docker volume ls --quiet) || exit 1; \
-	for volume in $(DATABASE_VOLUMES); do \
+	for volume in $(PASSWORD_VOLUMES); do \
 		if echo "$$volumes" | grep -qx "$$volume"; then \
-			echo "The database volume $$volume exists but .env is missing, and PostgreSQL keeps its original password." >&2; \
-			echo "Restore .env, or delete the database: make down && docker --context $(DOCKER_CONTEXT) volume rm $$volume" >&2; \
+			echo "The volume $$volume exists but .env is missing, and its service keeps its original password." >&2; \
+			echo "Restore .env, or delete the volume and its data: make down && docker --context $(DOCKER_CONTEXT) volume rm $$volume" >&2; \
 			exit 1; \
 		fi; \
 	done
-	@umask 077; uv run python -c "from secrets import token_hex; print('POSTGRES_PASSWORD=' + token_hex(24)); print('DEMO_POSTGRES_PASSWORD=' + token_hex(24)); print('GRAFANA_ADMIN_PASSWORD=' + token_hex(24))" > $@
+	@umask 077; uv run python -c "from secrets import token_hex; [print(f'{name}={token_hex(24)}') for name in '$(PASSWORDS)'.split()]" > $@

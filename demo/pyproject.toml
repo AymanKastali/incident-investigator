@@ -7,13 +7,13 @@ classifiers = ["Private :: Do Not Upload"]
 dependencies = [
     "fastapi==0.168.4",
     "httpx2==2.18.2",
+    "prometheus-client==0.27.0",
     "psycopg[binary]==3.3.11",
     "psycopg-pool==3.3.4",
     "pydantic==2.14.4",
     "structlog==26.1.0",
     "typer==0.29.5",
     "uvicorn==0.58.0",
-    "prometheus-client==0.27.0",
 ]
 
 [project.scripts]

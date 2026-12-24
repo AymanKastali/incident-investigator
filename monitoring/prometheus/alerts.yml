@@ -1,5 +1,5 @@
 groups:
-  - name: demo
+  - name: incidents
     rules:
       - alert: OrdersFailing
         expr: |
