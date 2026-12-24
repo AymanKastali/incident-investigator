@@ -26,6 +26,14 @@ x-demo-service: &demo-service
   logging: *log-limit
   restart: unless-stopped
 
+x-investigator-service: &investigator-service
+  <<: *hardening
+  build: .
+  image: incident-investigator:local
+  read_only: true
+  init: true
+  logging: *log-limit
+
 x-monitoring-service: &monitoring-service
   <<: *hardening
   logging: *log-limit
@@ -36,8 +44,8 @@ x-monitoring-service: &monitoring-service
 x-collect-logs: &collect-logs
   incident-investigator.collect-logs: "true"
 
-# The image has no curl.
-x-demo-http-healthcheck: &demo-http-healthcheck
+# The Python images have no curl.
+x-http-healthcheck: &http-healthcheck
   <<: *healthcheck-timing
   test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
 
@@ -52,13 +60,47 @@ services:
     environment:
       POSTGRES_USER: investigator
       POSTGRES_DB: investigator
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env, or run make up without a .env to generate one}
+      POSTGRES_PASSWORD: &investigator-password ${POSTGRES_PASSWORD:?set it in .env, or run make up without a .env to generate one}
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
       <<: *healthcheck-timing
       # Over TCP: the temporary server of the first-run setup listens only on the socket.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "investigator"]
+    restart: unless-stopped
+
+  # Creates or updates the investigator's tables, then exits. "make up" runs it as a separate step,
+  # like model-setup.
+  migrate:
+    <<: *investigator-service
+    profiles: [setup]
+    command: migrate
+    environment:
+      PGHOST: postgres
+      PGUSER: investigator
+      PGDATABASE: investigator
+      PGPASSWORD: *investigator-password
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Reads the live system for the investigator, over MCP. It does not wait for its sources and its
+  # healthcheck ignores them, because reporting that one is down is part of its job.
+  source-tools:
+    <<: *investigator-service
+    command: source-tools
+    networks: [default, monitoring]
+    environment:
+      SOURCE_TOOLS_TOKEN: ${SOURCE_TOOLS_TOKEN:?add it to .env, see .env.example}
+      LOKI_URL: http://loki:3100
+      PROMETHEUS_URL: http://prometheus:9090
+      PROVIDER_URL: http://provider:8000
+      PGHOST: demo-postgres
+      PGUSER: investigator_reader
+      PGDATABASE: demo
+      PGPASSWORD: &demo-reader-password ${DEMO_READER_PASSWORD:?add it to .env, see .env.example}
+    healthcheck: *http-healthcheck
     restart: unless-stopped
 
   ollama:
@@ -106,9 +148,12 @@ services:
       POSTGRES_USER: demo
       POSTGRES_DB: demo
       POSTGRES_PASSWORD: &demo-password ${DEMO_POSTGRES_PASSWORD:?add it to .env, see .env.example}
+      DEMO_READER_PASSWORD: *demo-reader-password
     volumes:
       - demo_postgres_data:/var/lib/postgresql
-      - ./demo/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      # PostgreSQL runs them in alphabetical order, and only when the volume is first created.
+      - ./demo/schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
+      - ./demo/reader.sql:/docker-entrypoint-initdb.d/2-reader.sql:ro
     healthcheck:
       <<: *healthcheck-timing
       # Over TCP: the temporary server of the first-run setup listens only on the socket.
@@ -124,7 +169,7 @@ services:
     # In memory, so restarting the provider ends the outage.
     # The uid and gid must match DEMO_UID and DEMO_GID in demo/Dockerfile.
     tmpfs: /run/outage:uid=10001,gid=10001,mode=0700
-    healthcheck: *demo-http-healthcheck
+    healthcheck: *http-healthcheck
 
   payments:
     <<: *demo-service
@@ -132,7 +177,7 @@ services:
     labels: *collect-logs
     environment:
       PROVIDER_URL: http://provider:8000
-    healthcheck: *demo-http-healthcheck
+    healthcheck: *http-healthcheck
 
   checkout:
     <<: *demo-service
@@ -144,7 +189,7 @@ services:
       PGUSER: demo
       PGDATABASE: demo
       PGPASSWORD: *demo-password
-    healthcheck: *demo-http-healthcheck
+    healthcheck: *http-healthcheck
     depends_on:
       demo-postgres:
         condition: service_healthy
@@ -166,7 +211,7 @@ services:
       provider:
         condition: service_healthy
 
-  # The only service on both the default and the monitoring network: it reads checkout and
+  # On both the default and the monitoring network, like source-tools: it reads checkout and
   # payments, and sends to Alertmanager.
   prometheus:
     <<: *monitoring-service

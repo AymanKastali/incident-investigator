@@ -2,7 +2,7 @@
 
 Multi-agent incident investigator built with LangGraph: a planner, parallel workers and a judge find the likely cause of an outage, even when a worker fails.
 
-**Status:** the foundation, the demo payment system and its monitoring exist: a small shop under constant traffic whose payment provider can be broken on command, and an alert that fires when orders fail. No agent is built yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
+**Status:** the foundation, the demo payment system, its monitoring and the source tools exist: a small shop under constant traffic whose payment provider can be broken on command, an alert that fires when orders fail, and read-only tools that answer questions about it. No agent is built yet. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
 
 ## Prerequisites
 
@@ -17,7 +17,7 @@ Multi-agent incident investigator built with LangGraph: a planner, parallel work
 ```bash
 make install   # dependencies and git hooks
 make check     # lockfiles, format, lint, Compose file, types, tests and alert rules; needs a running Docker Engine
-make up        # start every service, and check the model runs on the GPU
+make up        # start every service, update the tables, and check the model runs on the GPU
 ```
 
 The first `make up` downloads the model (6.6 GB) and writes random passwords to `.env`. Later starts reuse both.
@@ -26,7 +26,16 @@ If your `.env` is older than a service that needs a password, `make up` stops an
 
 ```bash
 echo "DEMO_POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
+echo "DEMO_READER_PASSWORD=$(openssl rand -hex 24)" >> .env
 echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)" >> .env
+echo "SOURCE_TOOLS_TOKEN=$(openssl rand -hex 24)" >> .env
+```
+
+If your demo database is older than `DEMO_READER_PASSWORD`, it also needs the user that password belongs to. Until you add it, `list_deploys` returns an error. Add it once, after `make up`; orders and deploys are kept:
+
+```bash
+docker --context default compose exec -T demo-postgres \
+  psql -U demo -v ON_ERROR_STOP=1 --single-transaction -f /docker-entrypoint-initdb.d/2-reader.sql
 ```
 
 | Command | Does |
@@ -73,6 +82,22 @@ checkout, payments --logs--> docker-proxy --> alloy --> loki
 To look around, open <http://127.0.0.1:3000> and log in as `admin` with `GRAFANA_ADMIN_PASSWORD` from `.env`. **Explore** queries metrics and logs, for example `{service="payments"} | detected_level="error"`. **Alerting** shows the active alerts. Grafana keeps the password its volume was created with.
 
 The provider's own metrics and logs are never collected, because it plays a third party. Metrics and logs are kept for 7 days. Alerts are not sent anywhere yet.
+
+## The source tools
+
+The service `source-tools` gives the investigator its only view of the live system, over MCP. The tools can only read.
+
+| Tool | Answers |
+|---|---|
+| `count_log_events` | Which log events a service wrote, with level and count |
+| `search_logs` | How many lines match a level or text, and the 10 oldest |
+| `get_request_metrics` | Requests per second, percentage failed and average duration, in up to 10 steps |
+| `list_deploys` | The deploys of both services, newest first |
+| `get_provider_status` | What the provider's status page says now |
+
+A source that cannot be checked is an error that says so, never an empty answer. The service publishes no port, and every request needs `SOURCE_TOOLS_TOKEN`.
+
+**Secrets are removed by pattern, so some are missed.** Known formats are replaced with `[secret removed]` before a tool answers: values of fields named like password, passphrase, secret, token or API key (as JSON, `key=value` or `key: value`), passwords in URLs, `Authorization` and cookie headers, bearer tokens, JSON web tokens, private key blocks, and the keys of AWS, GitHub, Slack and Stripe. A secret in another format, or a private key printed over several log lines, is not recognized. A plain lower-case word after `token:` or `Bearer` is kept, because it usually says what went wrong, as in `invalid token: expired`.
 
 ## Use another model
 

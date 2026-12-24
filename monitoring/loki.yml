@@ -1,4 +1,5 @@
-# The monitoring network is the access control: only the monitoring services can reach Loki.
+# The monitoring network is the access control: only the monitoring services and source-tools, which
+# never writes, can reach Loki.
 auth_enabled: false
 
 server:

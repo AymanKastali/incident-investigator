@@ -44,7 +44,7 @@ alert -> planner -> workers -> citation check -> synthesizer -> citation check -
 
 Rules:
 
-- Code stores raw evidence and gives it an ID. A citation is that ID plus an exact quote, ignoring spacing and surrounding quotation marks.
+- Code stores the exact text a tool returned, after known secrets are removed, and gives it an ID. That text is the evidence, not the raw source. A citation is that ID plus an exact quote, ignoring spacing and surrounding quotation marks.
 - Each worker runs fixed queries first, then lets the model ask for more.
 - Workers use a few typed, read-only tools that return small results. They never write raw queries.
 - The cause is a category from a fixed list plus the affected component, so accuracy can be scored.

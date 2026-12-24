@@ -3,7 +3,7 @@
 export DOCKER_CONTEXT ?= default
 # Must match the project and volume names in compose.yaml.
 PASSWORD_VOLUMES := incident-investigator_postgres_data incident-investigator_demo_postgres_data incident-investigator_grafana_data
-PASSWORDS := POSTGRES_PASSWORD DEMO_POSTGRES_PASSWORD GRAFANA_ADMIN_PASSWORD
+PASSWORDS := POSTGRES_PASSWORD DEMO_POSTGRES_PASSWORD DEMO_READER_PASSWORD GRAFANA_ADMIN_PASSWORD SOURCE_TOOLS_TOKEN
 # These need no password, so they still work when .env is lost.
 COMPOSE_WITHOUT_SECRETS := docker compose --env-file .env.example
 # Builds first, so a changed image version is never checked with the old image.
@@ -36,8 +36,8 @@ typecheck: ## Type-check the source and tests
 
 # Testcontainers ignores DOCKER_CONTEXT, so it gets the address of the engine instead.
 test: ## Run the tests (needs a running Docker Engine)
-	uv run pytest
-	DOCKER_HOST=$$(docker context inspect $(DOCKER_CONTEXT) --format '{{.Endpoints.docker.Host}}') uv run --directory demo pytest
+	export DOCKER_HOST=$$(docker context inspect $(DOCKER_CONTEXT) --format '{{.Endpoints.docker.Host}}') \
+		&& uv run pytest && uv run --directory demo pytest
 
 check-monitoring: ## Validate the monitoring configuration and test the alert rules
 	$(RUN_ALONE) --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
@@ -51,10 +51,11 @@ check: lint typecheck test check-monitoring ## Everything the pre-push hook runs
 build: ## Build the investigator image
 	docker build --tag incident-investigator:local .
 
-# Two steps, because "up --wait" reports failure when a one-shot service exits, even with code 0.
-# The "setup" profile keeps model-setup out of the first step.
-up: .env ## Start the services, download the model if missing and check it runs on the GPU
+# Separate steps, because "up --wait" reports failure when a one-shot service exits, even with
+# code 0. The "setup" profile keeps migrate and model-setup out of the first step.
+up: .env ## Start the services, update the tables, download the model if missing and check it runs on the GPU
 	docker compose up -d --build --wait
+	docker compose run --rm migrate
 	docker compose run --rm model-setup
 
 down: ## Stop the services (their data is kept)
