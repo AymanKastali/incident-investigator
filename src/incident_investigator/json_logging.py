@@ -9,6 +9,8 @@ from structlog.stdlib import ProcessorFormatter
 if TYPE_CHECKING:
     from typing import TextIO
 
+    from structlog.typing import FilteringBoundLogger
+
 
 def configure_logging(output: TextIO) -> None:
     """Write every log entry, the libraries' included, as one line of JSON."""
@@ -40,3 +42,8 @@ def configure_logging(output: TextIO) -> None:
     # tool call.
     for library in ("httpx", "httpx2", "mcp"):
         logging.getLogger(library).setLevel(logging.WARNING)
+
+
+def log_error_type(logger: FilteringBoundLogger, event: str, error: Exception) -> None:
+    """Log only the type of an error, because its text can name a host or repeat stored data."""
+    logger.error(event, error=type(error).__name__)

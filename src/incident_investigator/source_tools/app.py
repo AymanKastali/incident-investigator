@@ -1,18 +1,16 @@
 """The source tools as an HTTP service: the five tools, the token check and the health route."""
 
-import secrets
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated
 
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import AfterValidator, AwareDatetime, Field
-from starlette.datastructures import Headers
 from starlette.responses import Response
 
+from incident_investigator.http_service import HEALTH_PATH, HTTP_PORT, TokenCheck
 from incident_investigator.source_tools import (
     Service,
     deploys,
@@ -29,12 +27,9 @@ if TYPE_CHECKING:
     import httpx2
     from starlette.applications import Starlette
     from starlette.requests import Request
-    from starlette.types import ASGIApp, Receive, Scope, Send
 
-# The service name and port in compose.yaml. Its healthcheck uses the port too.
-HTTP_PORT = 8000
+# The service name in compose.yaml.
 _ALLOWED_HOST = f"source-tools:{HTTP_PORT}"
-_HEALTH_PATH = "/health"
 
 
 @dataclass(frozen=True)
@@ -87,7 +82,7 @@ def create_app(sources: Sources, token: str) -> Starlette:
     server = ToolServer("source-tools")
     _add_tools(server, sources)
 
-    @server.custom_route(_HEALTH_PATH, methods=["GET"])
+    @server.custom_route(HEALTH_PATH, methods=["GET"])
     async def health(_request: Request) -> Response:
         """Answer 200 while the service is running, whatever state the sources are in."""
         return Response()
@@ -97,7 +92,7 @@ def create_app(sources: Sources, token: str) -> Starlette:
         json_response=True,
         transport_security=TransportSecuritySettings(allowed_hosts=[_ALLOWED_HOST]),
     )
-    app.add_middleware(_TokenCheck, token=token)
+    app.add_middleware(TokenCheck, token=token)
     return app
 
 
@@ -169,30 +164,3 @@ def _to_tool_result(answer: ToolAnswer) -> CallToolResult:
         content=[TextContent(type="text", text=answer.text)],
         _meta={MISSING_DATA_KEY: list(answer.missing_data)},
     )
-
-
-class _TokenCheck:
-    """Middleware that answers 401 to a request without the token."""
-
-    def __init__(self, app: ASGIApp, token: str) -> None:
-        self._app = app
-        self._expected_authorization = f"Bearer {token}".encode()
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if self._is_allowed(scope):
-            await self._app(scope, receive, send)
-            return
-        refusal = Response(
-            status_code=HTTPStatus.UNAUTHORIZED, headers={"WWW-Authenticate": "Bearer"}
-        )
-        await refusal(scope, receive, send)
-
-    def _is_allowed(self, scope: Scope) -> bool:
-        is_server_event = scope["type"] == "lifespan"
-        # A server event has no path.
-        is_health_check = scope.get("path") == _HEALTH_PATH
-        if is_server_event or is_health_check:
-            return True
-        authorization = Headers(scope=scope).get("authorization", "")
-        # In bytes, because compare_digest refuses text that is not ASCII. Headers are Latin-1.
-        return secrets.compare_digest(authorization.encode("latin-1"), self._expected_authorization)

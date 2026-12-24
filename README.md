@@ -2,7 +2,7 @@
 
 Multi-agent incident investigator built with LangGraph: a planner, parallel workers and a judge find the likely cause of an outage, even when a worker fails.
 
-**Status:** the foundation, the demo payment system, its monitoring, the source tools, and the investigation itself exist: a small shop under constant traffic whose payment provider can be broken on command, an alert that fires when orders fail, read-only tools that answer questions about it, and a command that investigates an alert and stores a report with a likely cause, its evidence and what could not be checked. An alert does not start an investigation by itself yet, and nothing is tried twice. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
+**Status:** the foundation, the demo payment system, its monitoring, the source tools, the investigation itself and the webhook that starts it exist: a small shop under constant traffic whose payment provider can be broken on command, an alert that fires when orders fail, read-only tools that answer questions about it, and an investigator that receives the alert and stores a report with a likely cause, its evidence and what could not be checked. A failed investigation is not tried again yet, and one that a restart interrupts is not resumed. See the [design](docs/superpowers/specs/2026-12-23-incident-investigator-design.md) and the [progress list](docs/PROGRESS.md).
 
 ## Prerequisites
 
@@ -29,6 +29,7 @@ echo "DEMO_POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
 echo "DEMO_READER_PASSWORD=$(openssl rand -hex 24)" >> .env
 echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)" >> .env
 echo "SOURCE_TOOLS_TOKEN=$(openssl rand -hex 24)" >> .env
+echo "WEBHOOK_TOKEN=$(openssl rand -hex 24)" >> .env
 ```
 
 If your demo database is older than `DEMO_READER_PASSWORD`, it also needs the user that password belongs to. Until you add it, `list_deploys` returns an error. Add it once, after `make up`; orders and deploys are kept:
@@ -70,7 +71,7 @@ Orders pile up while the demo runs, about 170,000 a day. To start over, run `mak
 ## Monitoring
 
 ```
-checkout, payments --metrics--> prometheus --alerts--> alertmanager
+checkout, payments --metrics--> prometheus --alerts--> alertmanager --webhook--> investigator
 checkout, payments --logs--> docker-proxy --> alloy --> loki
 ```
 
@@ -78,10 +79,13 @@ checkout, payments --logs--> docker-proxy --> alloy --> loki
 |---|---|
 | `OrdersFailing` | More than 5% of orders fail, for 45 seconds |
 | `ServiceDown` | Prometheus cannot read checkout, payments or a monitoring service, for 1 minute |
+| `AlertsNotDelivered` | Alertmanager gave up delivering an alert to the investigator in the last 10 minutes |
 
 To look around, open <http://127.0.0.1:3000> and log in as `admin` with `GRAFANA_ADMIN_PASSWORD` from `.env`. **Explore** queries metrics and logs, for example `{service="payments"} | detected_level="error"`. **Alerting** shows the active alerts. Grafana keeps the password its volume was created with.
 
-The provider's own metrics and logs are never collected, because it plays a third party. Metrics and logs are kept for 7 days. Alerts are not sent anywhere yet.
+The provider's own metrics and logs are never collected, because it plays a third party. Metrics and logs are kept for 7 days.
+
+Alerts about checkout and payments go to the investigator. Alerts about the monitoring itself start nothing, because the source tools cannot look at it. Grafana shows them.
 
 ## The source tools
 
@@ -101,14 +105,23 @@ A source that cannot be checked is an error that says so, never an empty answer.
 
 ## Investigate an alert
 
-After `make up`:
+After `make up`, an outage is investigated without another command:
 
 ```bash
-make break-provider   # wait 90 seconds, until OrdersFailing fires
+make break-provider
+make report           # the report about the newest alert, a few minutes later
+make restore-provider
+```
+
+`make report` never shows an older report. While the newest investigation waits or runs, or if it failed, it says so and fails. The alerts of one outage get one investigation. An alert that joins after it has started is stored but not investigated.
+
+To investigate an alert by hand:
+
+```bash
 make investigate ALERT=OrdersFailing SERVICE=checkout SUMMARY="100% of orders are failing" STARTED_AT=2026-12-24T10:02:30Z
 ```
 
-`STARTED_AT` is optional and defaults to now. The report goes to standard output and the log to standard error. An inconclusive report is a success. Without a report, for example because PostgreSQL is down, the command fails.
+`STARTED_AT` is optional and defaults to now. The report goes to standard output and the log to standard error. An inconclusive report is a success. Without a report, for example because PostgreSQL is down, the command fails. One investigation runs at a time, so it first waits for a running one.
 
 ```
 planner -> logs, metrics, deploys, provider status -> synthesizer -> judge -> report

@@ -3,13 +3,15 @@
 export DOCKER_CONTEXT ?= default
 # Must match the project and volume names in compose.yaml.
 PASSWORD_VOLUMES := incident-investigator_postgres_data incident-investigator_demo_postgres_data incident-investigator_grafana_data
-SECRETS := POSTGRES_PASSWORD DEMO_POSTGRES_PASSWORD DEMO_READER_PASSWORD GRAFANA_ADMIN_PASSWORD SOURCE_TOOLS_TOKEN
+SECRETS := POSTGRES_PASSWORD DEMO_POSTGRES_PASSWORD DEMO_READER_PASSWORD GRAFANA_ADMIN_PASSWORD SOURCE_TOOLS_TOKEN WEBHOOK_TOKEN
 # These need no password, so they still work when .env is lost.
 COMPOSE_WITHOUT_SECRETS := docker compose --env-file .env.example
 # Builds first, so a changed image version is never checked with the old image.
 RUN_ALONE := $(COMPOSE_WITHOUT_SECRETS) run --rm --no-deps --build
+# Fails unless an alert with these labels goes to this receiver.
+CHECK_ROUTE := $(RUN_ALONE) --entrypoint amtool alertmanager config routes test --config.file=/etc/alertmanager/alertmanager.yml
 .DELETE_ON_ERROR:
-.PHONY: help install format lint typecheck test check-monitoring check build up down logs break-provider restore-provider record-deploy investigate
+.PHONY: help install format lint typecheck test check-monitoring check build up down logs break-provider restore-provider record-deploy investigate report
 
 help: ## List every target
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-16s %s\n", $$1, $$2}'
@@ -43,6 +45,10 @@ check-monitoring: ## Validate the monitoring configuration and test the alert ru
 	$(RUN_ALONE) --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
 	$(RUN_ALONE) --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
 	$(RUN_ALONE) --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml
+	$(CHECK_ROUTE) --verify.receivers=investigator alertname=OrdersFailing service=checkout
+	$(CHECK_ROUTE) --verify.receivers=investigator alertname=ServiceDown service=payments
+	$(CHECK_ROUTE) --verify.receivers=none alertname=ServiceDown service=loki
+	$(CHECK_ROUTE) --verify.receivers=none alertname=AlertsNotDelivered service=alertmanager
 	$(RUN_ALONE) loki -config.file=/etc/loki/loki.yml -verify-config
 	$(RUN_ALONE) alloy validate /etc/alloy/config.alloy
 
@@ -51,11 +57,10 @@ check: lint typecheck test check-monitoring ## Everything the pre-push hook runs
 build: ## Build the investigator image
 	docker build --tag incident-investigator:local .
 
-# Separate steps, because "up --wait" reports failure when a one-shot service exits, even with
-# code 0. The "setup" profile keeps migrate and model-setup out of the first step.
+# Separate steps, because "up --wait" reports failure when a one-shot service exits that no other
+# service waits for, even with code 0. The "setup" profile keeps model-setup out of the first step.
 up: .env ## Start the services, update the tables, download the model if missing and check it runs on the GPU
 	docker compose up -d --build --wait
-	docker compose run --rm migrate
 	docker compose run --rm model-setup
 
 down: ## Stop the services (their data is kept)
@@ -74,10 +79,14 @@ record-deploy: ## Add a deploy to the demo's history: SERVICE=payments VERSION=1
 	$(COMPOSE_WITHOUT_SECRETS) exec -T checkout payment-demo record-deploy "$(SERVICE)" "$(VERSION)"
 
 # From the environment, where make puts them, so that the shell does not run what a summary contains.
-# -T, because a terminal would mix the log into the report.
+# -T, because a terminal would mix the log into the report. --no-deps, because Compose would start a
+# stopped database and so hide the failure.
 investigate: ## Investigate an alert: ALERT=OrdersFailing SERVICE=checkout SUMMARY="83% of orders are failing" [STARTED_AT=2026-12-24T08:52:52Z]
-	@docker compose run --rm -T investigator investigate --alert "$$ALERT" --service "$$SERVICE" \
+	@docker compose run --rm --no-deps -T investigator investigate --alert "$$ALERT" --service "$$SERVICE" \
 		--summary "$$SUMMARY" $(if $(STARTED_AT),--started-at "$$STARTED_AT")
+
+report: ## Print the report about the newest alert
+	@$(COMPOSE_WITHOUT_SECRETS) exec -T investigator incident-investigator latest-report
 
 .env:
 	@volumes=$$(docker volume ls --quiet) || exit 1; \

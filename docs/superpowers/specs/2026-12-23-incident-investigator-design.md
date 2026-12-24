@@ -1,6 +1,6 @@
 # Incident Investigator: design
 
-Approved 2026-12-23. Simplified 2026-12-24: alert grouping, tracing and replay. Changed 2026-12-24 with [task 6](2026-12-24-synthesizer-judge-report-design.md): how a conclusion is checked and who sets its confidence. Reasons for the main choices are in [decisions](../../decisions/).
+Approved 2026-12-23. Simplified 2026-12-24: alert grouping, tracing and replay. Changed 2026-12-24 with [task 6](2026-12-24-synthesizer-judge-report-design.md): how a conclusion is checked and who sets its confidence; and with [task 7](2026-12-24-webhook-design.md): what counts as one outage. Reasons for the main choices are in [decisions](../../decisions/).
 
 ## Goal
 
@@ -26,7 +26,7 @@ If the evidence is too weak, the outcome is **inconclusive**, with what a human 
 
 **Demo payment system.** Checkout and payments services, a database, a fake payment provider with a status page, a traffic generator and a deploy history. It is monitored by real tools and can be broken by command.
 
-**Investigator.** Alertmanager calls its webhook, or a user runs it from the command line. It shares no code with the demo system. The webhook checks a token, stores the alert, answers at once and investigates in the background. Related alerts from one outage get one investigation: Alertmanager groups them, and the webhook starts one investigation per group.
+**Investigator.** Alertmanager calls its webhook, or a user runs it from the command line. It shares no code with the demo system. The webhook checks a token, stores the alert, answers at once and investigates in the background. Related alerts from one outage get one investigation: Alertmanager puts all alerts about checkout and payments in one group, and the webhook starts an investigation only for a notification without a known alert. An alert is known by its fingerprint and start time. One that joins after the investigation has started is stored but not investigated.
 
 ## Pipeline
 

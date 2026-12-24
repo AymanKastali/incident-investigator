@@ -29,8 +29,9 @@ x-demo-service: &demo-service
 
 x-investigator-service: &investigator-service
   <<: *hardening
-  build: .
+  # Only migrate builds it. When each service did, every "make up" replaced the containers.
   image: incident-investigator:local
+  pull_policy: never
   read_only: true
   init: true
   logging: *log-limit
@@ -70,11 +71,11 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "investigator"]
     restart: unless-stopped
 
-  # Creates or updates the investigator's tables, then exits. "make up" runs it as a separate step,
-  # like model-setup.
+  # Creates or updates the investigator's tables, then exits. The investigator waits for it.
   migrate:
     <<: *investigator-service
-    profiles: [setup]
+    build: .
+    pull_policy: build
     command: migrate
     environment: &investigator-database
       PGHOST: postgres
@@ -86,19 +87,24 @@ services:
         condition: service_healthy
     restart: "no"
 
-  # Runs one investigation and exits. Only "make investigate" starts it. It depends on nothing,
-  # because Compose would start a stopped service and so hide the failure.
+  # Receives alerts and investigates them. "make investigate" runs one more container of it.
+  # It does not wait for source-tools or ollama, because a report says what could not be reached.
   investigator:
     <<: *investigator-service
-    profiles: [investigate]
-    command: investigate
+    command: serve
+    networks: [default, alerts]
     environment:
       <<: *investigator-database
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:?add it to .env, see .env.example}
       SOURCE_TOOLS_TOKEN: ${SOURCE_TOOLS_TOKEN:?add it to .env, see .env.example}
       SOURCE_TOOLS_URL: http://source-tools:8000/mcp
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
-    restart: "no"
+    healthcheck: *http-healthcheck
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
 
   # Reads the live system for the investigator, over MCP. It does not wait for its sources and its
   # healthcheck ignores them, because reporting that one is down is part of its job.
@@ -254,6 +260,8 @@ services:
       - --storage.path=/alertmanager
       # Empty turns clustering off: there is only one Alertmanager.
       - --cluster.listen-address=
+    networks: [monitoring, alerts]
+    secrets: [webhook_token]
     volumes:
       - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_data:/alertmanager
@@ -352,9 +360,18 @@ services:
 networks:
   # Loki and Alertmanager accept data without a login, so the demo must not reach them.
   monitoring:
+  # From Alertmanager to the investigator, which does not join "monitoring": there, the process that
+  # talks to the model could read Loki directly and go around source-tools.
+  alerts:
+    internal: true
   # The Docker API, for Alloy alone. Internal: nothing on it can reach the outside through it.
   docker-api:
     internal: true
+
+secrets:
+  # A file, because Alertmanager reads no environment variables in its configuration.
+  webhook_token:
+    environment: WEBHOOK_TOKEN
 
 volumes:
   postgres_data:

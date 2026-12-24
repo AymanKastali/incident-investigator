@@ -1,11 +1,13 @@
 """Runs an investigation: a planner, four workers at once, a synthesizer, a judge, a reporter."""
 
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from langgraph.graph import START, StateGraph
+from sqlalchemy import func, select
 from structlog.contextvars import bound_contextvars
 
 from incident_investigator.investigation.judge import judge_conclusion
@@ -23,10 +25,12 @@ from incident_investigator.investigation.state import (
 )
 from incident_investigator.investigation.synthesizer import draw_conclusion
 from incident_investigator.investigation.workers import Assignment, investigate
+from incident_investigator.json_logging import log_error_type
 from incident_investigator.source_tools.outside_text import clean_outside_text
 from incident_investigator.source_tools.period import Period
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
     from contextlib import AbstractContextManager
     from uuid import UUID
 
@@ -34,6 +38,7 @@ if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
     from langgraph.graph.state import CompiledStateGraph
 
+    from incident_investigator.evidence import Sessions
     from incident_investigator.investigation.state import Inconclusive, Report
     from incident_investigator.investigation.workers import Dependencies
 
@@ -42,6 +47,8 @@ _PLANNER = "planner"
 _SYNTHESIZER = "synthesizer"
 _JUDGE = "judge"
 _REPORTER = "reporter"
+# Any number, as long as nothing else in this database locks the same one.
+_INVESTIGATION_LOCK = 7_310_001
 
 logger = structlog.get_logger()
 
@@ -61,7 +68,10 @@ class ReportFailedError(Exception):
 
 
 class Investigator:
-    """Starts and resumes investigations. Each one is saved after every step."""
+    """Starts and resumes investigations. Each one is saved after every step.
+
+    Only one runs at a time, across all processes, because they share one GPU. Others wait.
+    """
 
     def __init__(self, dependencies: Dependencies, checkpointer: BaseCheckpointSaver) -> None:
         self._dependencies = dependencies
@@ -72,24 +82,29 @@ class Investigator:
 
         Raises InvestigationExistsError for an ID that was used before, because the new results
         would be added to the old ones. Raises PlanningFailedError if there is no plan, and
-        ReportFailedError if the report was not stored.
+        ReportFailedError if the report was not stored. Raises ValueError for an alert that starts
+        too far in the future.
         """
-        saved = await self._graph.aget_state(_config(investigation_id))
-        if saved.values:
-            raise InvestigationExistsError(investigation_id)
-        first_state = InvestigationState(
-            investigation_id=investigation_id,
-            alert=_clean_alert(alert),
-            incident_period=incident_period(alert.started_at, now=datetime.now(UTC)),
-            results=[],
-        )
-        return await self._run(investigation_id, first_state)
+        async with _only_one_at_a_time(self._dependencies.sessions):
+            saved = await self._graph.aget_state(_config(investigation_id))
+            if saved.values:
+                raise InvestigationExistsError(investigation_id)
+            # After the wait, so that the period does not end before the investigation starts.
+            period = incident_period(alert.started_at, now=datetime.now(UTC))
+            first_state = InvestigationState(
+                investigation_id=investigation_id,
+                alert=_clean_alert(alert),
+                incident_period=period,
+                results=[],
+            )
+            return await self._run(investigation_id, first_state)
 
     async def resume(self, investigation_id: UUID) -> Report:
         """Continue after the last saved step. Raises InvalidStateError if nothing was saved."""
-        saved = await self._graph.aget_state(_config(investigation_id))
-        validate_state(saved.values)
-        return await self._run(investigation_id, None)
+        async with _only_one_at_a_time(self._dependencies.sessions):
+            saved = await self._graph.aget_state(_config(investigation_id))
+            validate_state(saved.values)
+            return await self._run(investigation_id, None)
 
     async def _run(self, investigation_id: UUID, first_state: InvestigationState | None) -> Report:
         """Run what is left. Without a first state, LangGraph continues the saved run."""
@@ -161,10 +176,17 @@ class Investigator:
             report = build_report(_investigated_alert(state), state["conclusion"])
             return await save_or_return_first_report(self._dependencies.sessions, report)
         except Exception as error:  # noqa: BLE001 - it must not leave the node, whatever it is
-            # Only its type, because a database error repeats the report and the address.
-            logger.error("report failed", error=type(error).__name__)  # noqa: TRY400
+            log_error_type(logger, "report failed", error)
             # Without the cause, because LangGraph saves an error that leaves a step word for word.
             raise ReportFailedError from None
+
+
+@asynccontextmanager
+async def _only_one_at_a_time(sessions: Sessions) -> AsyncGenerator[None]:
+    """Wait for the lock and hold it. PostgreSQL releases it even if this process dies."""
+    async with sessions() as session, session.begin():
+        await session.execute(select(func.pg_advisory_xact_lock(_INVESTIGATION_LOCK)))
+        yield
 
 
 def _investigated_alert(state: InvestigationState) -> InvestigatedAlert:
@@ -206,10 +228,17 @@ def _log_context(state: InvestigationState, step: str) -> AbstractContextManager
 
 
 def incident_period(started_at: datetime, now: datetime) -> Period:
-    """Return the time around the start of an alert, without the part that is still to come."""
+    """Return the time around the start of an alert, without the part that is still to come.
+
+    Raises ValueError for an alert so far in the future that nothing is left.
+    """
     utc_start = started_at.astimezone(UTC)
+    start = utc_start - _TIME_AROUND_ALERT
     end = min(utc_start + _TIME_AROUND_ALERT, now.astimezone(UTC))
-    return Period(utc_start - _TIME_AROUND_ALERT, end)
+    if start >= end:
+        message = "the alert starts too far in the future"
+        raise ValueError(message)
+    return Period(start, end)
 
 
 def _config(investigation_id: UUID) -> RunnableConfig:

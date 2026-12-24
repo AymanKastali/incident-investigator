@@ -22,3 +22,12 @@ groups:
           service: "{{ $labels.job }}"
         annotations:
           summary: "Prometheus cannot read {{ $labels.job }}."
+
+      # Alertmanager cannot deliver this one either, so it shows only in Grafana.
+      - alert: AlertsNotDelivered
+        expr: sum(increase(alertmanager_notifications_failed_total{integration="webhook"}[10m])) > 0
+        labels:
+          severity: critical
+          service: alertmanager
+        annotations:
+          summary: Alertmanager could not deliver an alert to the investigator.
