@@ -43,6 +43,10 @@ FIXED_CALLS = {
     Worker.PROVIDER_STATUS: [("get_provider_status", {})],
 }
 NOTHING_FOUND = '{"findings": []}'
+NO_LINES_OF_EITHER_SERVICE = [
+    Gap(kind=GapKind.SOURCE_NOT_CHECKED, text="no lines", service=service)
+    for service in ("checkout", "payments")
+]
 
 
 @pytest.fixture
@@ -193,7 +197,11 @@ async def test_a_failed_extra_search_is_a_gap(run_worker, source_tools, ollama):
     result = await run_worker(Worker.LOGS)
 
     assert result.gaps == [
-        Gap(kind=GapKind.EXTRA_SEARCH_FAILED, text="search_logs of payments: Refused")
+        Gap(
+            kind=GapKind.EXTRA_SEARCH_FAILED,
+            text="search_logs of payments: Refused",
+            service="payments",
+        )
     ]
 
 
@@ -253,7 +261,7 @@ async def test_one_failed_query_keeps_the_others(run_worker, source_tools, ollam
 
     assert len(result.findings) == 1
     text = "get_request_metrics of checkout: Could not check the metrics"
-    assert result.gaps == [Gap(kind=GapKind.SOURCE_NOT_CHECKED, text=text)]
+    assert result.gaps == [Gap(kind=GapKind.SOURCE_NOT_CHECKED, text=text, service="checkout")]
 
 
 @pytest.mark.parametrize("worker", Worker)
@@ -303,7 +311,7 @@ async def test_a_failed_model_is_a_gap(run_worker, source_tools, ollama, finding
     text = f"The metrics worker's question was not answered. The model failed: {reason}"
     assert result.findings == []
     assert result.gaps == [
-        Gap(kind=GapKind.SOURCE_NOT_CHECKED, text="no lines"),
+        *NO_LINES_OF_EITHER_SERVICE,
         Gap(kind=GapKind.ANALYSIS_FAILED, text=text),
     ]
 
@@ -344,7 +352,7 @@ async def test_an_unexpected_error_is_a_gap(run_worker, source_tools, ollama, ca
 
     assert result.findings == []
     assert result.gaps == [
-        Gap(kind=GapKind.SOURCE_NOT_CHECKED, text="no lines"),
+        *NO_LINES_OF_EITHER_SERVICE,
         _failed_worker_gap(Worker.METRICS),
     ]
     assert "password=abc" in capsys.readouterr().out

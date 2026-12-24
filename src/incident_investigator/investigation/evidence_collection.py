@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from incident_investigator.evidence import save_evidence
 from incident_investigator.investigation.citations import evidence_label
-from incident_investigator.investigation.prompts import EvidenceText
+from incident_investigator.investigation.prompts import EVIDENCE_BUDGET_CHARACTERS, EvidenceText
 from incident_investigator.investigation.source_client import ToolFailedError
 from incident_investigator.investigation.state import Gap, GapKind
 
@@ -16,9 +16,6 @@ if TYPE_CHECKING:
     from incident_investigator.evidence import Sessions
     from incident_investigator.investigation.source_client import SourceTools
 
-# About 5,000 tokens of log lines, which leaves room for the instructions and the answer.
-_EVIDENCE_BUDGET_CHARACTERS = 10_000
-
 
 @dataclass(frozen=True)
 class Query:
@@ -28,9 +25,12 @@ class Query:
     arguments: Mapping[str, str | None]
     failure_kind: GapKind = GapKind.SOURCE_NOT_CHECKED
 
+    @property
+    def service(self) -> str | None:
+        return self.arguments.get("service")
+
     def __str__(self) -> str:
-        service = self.arguments.get("service")
-        return self.tool if service is None else f"{self.tool} of {service}"
+        return self.tool if self.service is None else f"{self.tool} of {self.service}"
 
 
 class EvidenceCollection:
@@ -42,14 +42,14 @@ class EvidenceCollection:
         self._tools = tools
         self._sessions = sessions
         self._investigation_id = investigation_id
-        self._remaining_characters = _EVIDENCE_BUDGET_CHARACTERS
+        self._remaining_characters = EVIDENCE_BUDGET_CHARACTERS
 
     async def run(self, query: Query) -> None:
         """Save the answer as evidence. A tool that fails becomes a gap, not an error."""
         try:
             answer = await self._tools.call(query.tool, query.arguments)
         except ToolFailedError as error:
-            self.add_gap(query.failure_kind, f"{query}: {error}")
+            self.add_gap(query.failure_kind, f"{query}: {error}", query.service)
             return
         evidence = await save_evidence(
             self._sessions, self._investigation_id, query.tool, query.arguments, answer.text
@@ -62,7 +62,9 @@ class EvidenceCollection:
         length = len(evidence.content)
         if length > self._remaining_characters:
             self.add_gap(
-                query.failure_kind, f"{query}: the result was too long for the model to read"
+                query.failure_kind,
+                f"{query}: the result was too long for the model to read",
+                query.service,
             )
             return
         self.evidence.append(evidence)
@@ -70,13 +72,17 @@ class EvidenceCollection:
 
     def _add_missing_data(self, query: Query, missing_data: list[str] | None) -> None:
         if missing_data is None:
-            self.add_gap(query.failure_kind, f"{query}: missing data could not be ruled out")
+            self.add_gap(
+                query.failure_kind,
+                f"{query}: missing data could not be ruled out",
+                query.service,
+            )
             return
         for description in missing_data:
-            self.add_gap(GapKind.SOURCE_NOT_CHECKED, description)
+            self.add_gap(GapKind.SOURCE_NOT_CHECKED, description, query.service)
 
-    def add_gap(self, kind: GapKind, text: str) -> None:
+    def add_gap(self, kind: GapKind, text: str, service: str | None = None) -> None:
         """Record a gap once, because two queries can report the same one."""
-        gap = Gap(kind=kind, text=text)
+        gap = Gap(kind=kind, text=text, service=service)
         if gap not in self.gaps:
             self.gaps.append(gap)

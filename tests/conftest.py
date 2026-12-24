@@ -168,6 +168,12 @@ PLAN_ANSWER = json.dumps(
 )
 
 
+INCONCLUSIVE_DRAFT = json.dumps(
+    {"explanation": "Nothing explains it.", "cause": "inconclusive", "findings": []}
+)
+REFUSING_VERDICT = json.dumps({"findings": [], "reason": "No.", "cause_supported": False})
+
+
 class FakeSourceTools(SourceTools):
     """The source tools. A test sets how they answer a tool and its arguments, and may wait."""
 
@@ -205,7 +211,12 @@ class FakeOllama:
         return self.reply(answer) if isinstance(answer, str) else answer
 
     def answer_each_step(
-        self, plan=PLAN_ANSWER, searches='{"searches": []}', findings='{"findings": []}'
+        self,
+        plan=PLAN_ANSWER,
+        searches='{"searches": []}',
+        findings='{"findings": []}',
+        draft=INCONCLUSIVE_DRAFT,
+        verdict=REFUSING_VERDICT,
     ):
         """Set one answer for each step of an investigation: text, or a function of the body."""
 
@@ -213,6 +224,10 @@ class FakeOllama:
             asked_for = body["format"]["properties"]
             if "searches" in asked_for:
                 step_answer = searches
+            elif "cause" in asked_for:
+                step_answer = draft
+            elif "cause_supported" in asked_for:
+                step_answer = verdict
             elif "findings" in asked_for:
                 step_answer = findings
             else:
