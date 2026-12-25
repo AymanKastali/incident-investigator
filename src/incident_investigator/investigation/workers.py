@@ -25,7 +25,7 @@ from incident_investigator.investigation.state import (
 )
 from incident_investigator.source_tools import Service
 from incident_investigator.source_tools.logs import LogLevel
-from incident_investigator.source_tools.period import Period, format_time
+from incident_investigator.source_tools.period import Period, format_time, to_utc
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -134,18 +134,22 @@ def _fixed_queries(assignment: Assignment) -> list[Query]:
     incident_period = assignment.incident_period
     match assignment.worker:
         case Worker.LOGS:
-            failure_period = _period_arguments(_failure_period(assignment))
+            failure_arguments = _period_arguments(_failure_period(assignment))
             counts = [
-                Query("count_log_events", {"service": name, **failure_period}) for name in Service
+                Query("count_log_events", {"service": name, **failure_arguments})
+                for name in Service
             ]
             errors = [
-                Query(_SEARCH_LOGS, {"service": name, "level": LogLevel.ERROR, **failure_period})
+                Query(_SEARCH_LOGS, {"service": name, "level": LogLevel.ERROR, **failure_arguments})
                 for name in Service
             ]
             return [*counts, *errors]
         case Worker.METRICS:
-            incident = _period_arguments(incident_period)
-            return [Query("get_request_metrics", {"service": name, **incident}) for name in Service]
+            incident_arguments = _period_arguments(incident_period)
+            return [
+                Query("get_request_metrics", {"service": name, **incident_arguments})
+                for name in Service
+            ]
         case Worker.DEPLOYS:
             end = incident_period.end
             return [Query("list_deploys", _period_arguments(Period(end - _DEPLOY_HISTORY, end)))]
@@ -157,7 +161,7 @@ def _failure_period(assignment: Assignment) -> Period:
     """Return the period in which the alert's own failure is in the logs."""
     end = assignment.incident_period.end
     # An alert can be ahead of our clock.
-    alert_start = min(assignment.alert.started_at, end)
+    alert_start = min(to_utc(assignment.alert.started_at), end)
     return Period(alert_start - _LOGS_BEFORE_ALERT, end)
 
 
