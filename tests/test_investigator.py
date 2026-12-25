@@ -185,6 +185,13 @@ def test_the_incident_period_is_in_utc():
     assert period.start == started_at - timedelta(minutes=15)
 
 
+def test_an_alert_from_the_future_has_no_incident_period():
+    now = datetime(2026, 12, 24, 6, 15, tzinfo=UTC)
+
+    with pytest.raises(ValueError, match="in the future"):
+        incident_period(now + timedelta(minutes=15), now)
+
+
 async def test_a_run_without_findings_is_inconclusive(open_investigator, ollama):
     async with open_investigator() as investigator:
         report = await investigator.start(uuid4(), ALERT)
@@ -527,6 +534,83 @@ async def test_resuming_a_finished_run_changes_nothing(open_investigator, source
         assert await investigator.resume(investigation_id) == first_report
 
     assert (source_tools.calls, ollama.bodies) == ([], [])
+
+
+async def test_a_second_investigation_waits_for_the_first(open_investigator, source_tools, ollama):
+    first_is_investigating = asyncio.Event()
+    first_may_go_on = asyncio.Event()
+
+    async def answer(_tool, _arguments):
+        first_is_investigating.set()
+        await first_may_go_on.wait()
+        return ANSWER
+
+    source_tools.answer = answer
+    async with (
+        open_investigator() as first,
+        open_investigator() as second,
+        asyncio.timeout(20),
+        asyncio.TaskGroup() as runs,
+    ):
+        runs.create_task(first.start(uuid4(), ALERT))
+        await first_is_investigating.wait()
+        # Time for the other workers of the first to ask as well.
+        await asyncio.sleep(0.3)
+        calls_of_the_first = (len(ollama.bodies), len(source_tools.calls))
+        second_run = runs.create_task(second.start(uuid4(), ALERT))
+        # Time in which the second one could start.
+        await asyncio.sleep(0.3)
+        assert (len(ollama.bodies), len(source_tools.calls)) == calls_of_the_first
+        assert not second_run.done()
+        first_may_go_on.set()
+
+    assert second_run.result().workers_without_problems == list(Worker)
+
+
+async def test_a_failed_investigation_lets_the_next_one_start(open_investigator, ollama):
+    async with open_investigator() as first, open_investigator() as second, asyncio.timeout(20):
+        ollama.answer_each_step(plan="not JSON")
+        with pytest.raises(PlanningFailedError):
+            await first.start(uuid4(), ALERT)
+        ollama.answer_each_step()
+        report = await second.start(uuid4(), ALERT)
+
+    assert report.workers_without_problems == list(Worker)
+
+
+async def test_waiting_does_not_shorten_the_period(
+    open_investigator, source_tools, connection_string
+):
+    started_a_minute_ago = ALERT.model_copy(
+        update={"started_at": datetime.now(UTC) - timedelta(minutes=1)}
+    )
+    second_id = uuid4()
+    first_is_investigating = asyncio.Event()
+    first_may_go_on = asyncio.Event()
+
+    async def answer(_tool, _arguments):
+        first_is_investigating.set()
+        await first_may_go_on.wait()
+        return ANSWER
+
+    source_tools.answer = answer
+    async with (
+        open_investigator() as first,
+        open_investigator() as second,
+        asyncio.timeout(20),
+        asyncio.TaskGroup() as runs,
+    ):
+        runs.create_task(first.start(uuid4(), started_a_minute_ago))
+        await first_is_investigating.wait()
+        runs.create_task(second.start(second_id, started_a_minute_ago))
+        await asyncio.sleep(0.3)
+        first_still_ran_at = datetime.now(UTC)
+        first_may_go_on.set()
+
+    async with open_checkpointer(connection_string) as checkpointer:
+        saved = await checkpointer.aget_tuple({"configurable": {"thread_id": str(second_id)}})
+    assert saved is not None
+    assert saved.checkpoint["channel_values"]["incident_period"].end > first_still_ran_at
 
 
 async def test_an_unknown_investigation_cannot_be_resumed(open_investigator):

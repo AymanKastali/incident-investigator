@@ -91,3 +91,24 @@ tests:
               instance: loki:3100
             exp_annotations:
               summary: Prometheus cannot read loki.
+
+  - name: One delivery to the investigator fails for good after 1 minute
+    interval: 5s
+    input_series:
+      - series: alertmanager_notifications_failed_total{integration="webhook", reason="serverError"}
+        values: 0x11 1x200
+      - series: alertmanager_notifications_failed_total{integration="webhook", reason="authError"}
+        values: 0x211
+    alert_rule_test:
+      - alertname: AlertsNotDelivered
+        eval_time: 50s
+      - alertname: AlertsNotDelivered
+        eval_time: 70s
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: alertmanager
+            exp_annotations:
+              summary: Alertmanager could not deliver an alert to the investigator.
+      - alertname: AlertsNotDelivered
+        eval_time: 12m

@@ -1,5 +1,7 @@
 groups:
   - name: incidents
+    # Two settings depend on every "for" below: group_interval in monitoring/alertmanager.yml must be
+    # shorter, and _LOGS_BEFORE_ALERT in investigation/workers.py must cover the time until an alert.
     rules:
       - alert: OrdersFailing
         expr: |
@@ -22,3 +24,12 @@ groups:
           service: "{{ $labels.job }}"
         annotations:
           summary: "Prometheus cannot read {{ $labels.job }}."
+
+      # Alertmanager cannot deliver this one either, so it shows only in Grafana.
+      - alert: AlertsNotDelivered
+        expr: sum(increase(alertmanager_notifications_failed_total{integration="webhook"}[10m])) > 0
+        labels:
+          severity: critical
+          service: alertmanager
+        annotations:
+          summary: Alertmanager could not deliver an alert to the investigator.

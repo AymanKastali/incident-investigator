@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (or superpowers:subagent-driven-development) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. **This repo overrides both skills: no commits before Task 8, and no review before the PR is open.** Load the `clean-code` skill before writing production code.
 
+> **Changed on 2026-12-25, after this plan was carried out:** the category `service_down` was removed. The steps below still show it. The [design](../specs/2026-12-24-synthesizer-judge-report-design.md) says what applies now.
+
 **Goal:** `make investigate` turns an alert into one stored report: a likely cause with evidence and a confidence that code sets, or "inconclusive" with the reason.
 
 **Architecture:** Three nodes follow the four workers in the LangGraph graph: synthesizer, judge, reporter. The first two each make at most one model call and write one `Conclusion` to the state. Plain code decides whether the sources back the cause, sets the confidence, and builds, saves and prints the report.

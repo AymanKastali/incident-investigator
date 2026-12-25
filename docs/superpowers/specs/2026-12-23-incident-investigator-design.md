@@ -1,6 +1,6 @@
 # Incident Investigator: design
 
-Approved 2026-12-23. Simplified 2026-12-24: alert grouping, tracing and replay. Changed 2026-12-24 with [task 6](2026-12-24-synthesizer-judge-report-design.md): how a conclusion is checked and who sets its confidence. Reasons for the main choices are in [decisions](../../decisions/).
+Approved 2026-12-23. Simplified 2026-12-24: alert grouping, tracing and replay. Changed 2026-12-24 with [task 6](2026-12-24-synthesizer-judge-report-design.md): how a conclusion is checked and who sets its confidence; and with [task 7](2026-12-24-webhook-design.md): what counts as one outage. Reasons for the main choices are in [decisions](../../decisions/).
 
 ## Goal
 
@@ -26,7 +26,7 @@ If the evidence is too weak, the outcome is **inconclusive**, with what a human 
 
 **Demo payment system.** Checkout and payments services, a database, a fake payment provider with a status page, a traffic generator and a deploy history. It is monitored by real tools and can be broken by command.
 
-**Investigator.** Alertmanager calls its webhook, or a user runs it from the command line. It shares no code with the demo system. The webhook checks a token, stores the alert, answers at once and investigates in the background. Related alerts from one outage get one investigation: Alertmanager groups them, and the webhook starts one investigation per group.
+**Investigator.** Alertmanager calls its webhook, or a user runs it from the command line. It shares no code with the demo system. The webhook checks a token, stores the alert, answers at once and investigates in the background. Related alerts from one outage get one investigation: Alertmanager puts all alerts about checkout and payments in one group, and the webhook starts an investigation only for a notification without a known alert. An alert is known by its fingerprint and start time. One that joins after the investigation has started is stored but not investigated.
 
 ## Pipeline
 
@@ -50,7 +50,8 @@ Rules:
 - Each worker runs fixed queries first. The logs worker then lets the model ask for up to 2 more searches; the other sources have nothing more to ask.
 - The citation check of the findings runs inside each worker, before it returns.
 - Workers use a few typed, read-only tools that return small results. They never write raw queries.
-- The cause is a category from a fixed list plus the affected component, so accuracy can be scored. Categories: `provider_outage`, `bad_deploy`, `database_failure`, `service_down`, `traffic_spike`. Components: `checkout`, `payments`, `provider`, `database`.
+- The cause is a category from a fixed list plus the affected component, so accuracy can be scored. Categories: `provider_outage`, `bad_deploy`, `database_failure`, `traffic_spike`. Components: `checkout`, `payments`, `provider`, `database`.
+- **A stopped service is not a cause the investigator names** (changed 2026-12-25). `ServiceDown` already says which service stopped, and a stopped service looks the same as broken monitoring. A stopped `payments` still starts an investigation, because orders fail. Its report should be inconclusive and list what could not be read.
 - No model states a confidence. Each category lists the sources needed to name it at all, and those needed for high. Code derives inconclusive, medium or high from them.
 - The synthesizer names findings and does not write quotes, so it cannot invent evidence, only a reference.
 - The next step is a fixed sentence per category, because a model that has read untrusted logs must not tell an engineer what to do.

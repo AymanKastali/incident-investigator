@@ -1,7 +1,9 @@
+import copy
 import inspect
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from itertools import count
 from pathlib import Path
 from uuid import uuid4
@@ -14,17 +16,16 @@ import structlog
 from langchain_ollama import ChatOllama
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-from sqlalchemy import make_url
+from sqlalchemy import make_url, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import HttpWaitStrategy
 
 from incident_investigator.database import migrate
+from incident_investigator.investigation import report_storage
 from incident_investigator.investigation.language_model import LanguageModel, create_chat_model
-from incident_investigator.investigation.report_storage import SavedReport
 from incident_investigator.investigation.source_client import CheckedAnswer, SourceTools
-from incident_investigator.investigation.state import Report
 from incident_investigator.source_tools.period import Period
 
 # The same image as both databases in compose.yaml.
@@ -88,15 +89,21 @@ async def sessions(migrated_database_url):
 
 
 @pytest.fixture
+def read_all(sessions):
+    """Read every row of a table."""
+
+    async def read(table):
+        async with sessions() as session:
+            return (await session.scalars(select(table))).all()
+
+    return read
+
+
+@pytest.fixture
 def read_report(sessions):
     """Read a stored report. Fails if the investigation has none."""
 
-    async def read(investigation_id):
-        async with sessions() as session:
-            saved = await session.get_one(SavedReport, investigation_id)
-        return Report.model_validate(saved.content)
-
-    return read
+    return partial(report_storage.read_report, sessions)
 
 
 @pytest.fixture
@@ -167,6 +174,53 @@ def unused_log_starts():
 @pytest.fixture
 def log_minutes(loki_url, unused_log_starts, request):
     return LogMinutes(loki_url, next(unused_log_starts), request.node.name)
+
+
+# Sent by Alertmanager 0.35.1, with the alerts of a stopped payments service.
+NOTIFICATION = {
+    "receiver": "investigator",
+    "status": "firing",
+    "alerts": [
+        {
+            "status": "firing",
+            "labels": {"alertname": "OrdersFailing", "service": "checkout", "severity": "critical"},
+            "annotations": {"summary": "100% of orders are failing."},
+            "startsAt": "2026-12-24T06:15:21.099123456Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "http://prometheus:9090/graph?g0.expr=up&g0.tab=1",
+            "fingerprint": "5ef77f1f8a3ecb8d",
+        },
+        {
+            "status": "firing",
+            "labels": {
+                "alertname": "ServiceDown",
+                "instance": "payments:8000",
+                "job": "payments",
+                "service": "payments",
+                "severity": "critical",
+            },
+            "annotations": {"summary": "Prometheus cannot read payments."},
+            "startsAt": "2026-12-24T06:15:36.099123456Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "http://prometheus:9090/graph?g0.expr=up&g0.tab=1",
+            "fingerprint": "0c1d9a7be2f34a56",
+        },
+    ],
+    "notification_reason": "first notification",
+    "groupLabels": {},
+    "commonLabels": {"severity": "critical"},
+    "commonAnnotations": {},
+    "routeLabels": {},
+    "externalURL": "http://alertmanager:9093",
+    "version": "4",
+    "groupKey": '{}/{service=~"checkout|payments"}:{}',
+    "truncatedAlerts": 0,
+}
+
+
+@pytest.fixture
+def notification():
+    return copy.deepcopy(NOTIFICATION)
 
 
 PLAN_ANSWER = json.dumps(

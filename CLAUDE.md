@@ -19,14 +19,16 @@ standards. **Never confidently wrong, never silent about a gap** is the top prio
   alert rules, for the investigator and the demo. Needs a running Docker Engine: both test suites
   start containers. The pre-push hook calls it
 - `make build`: the investigator image
-- `make up`: start the services, create or update the investigator's tables (LangGraph's checkpoint
-  tables too), download the model if
-  missing, check it runs on the GPU
+- `make up`: start the services, download the model if missing, check it runs on the GPU. The
+  `migrate` service creates or updates the investigator's tables (LangGraph's checkpoint tables too)
+  before the investigator starts. Replacing the investigator during a run fails that investigation
 - `make down`: stop the services and keep their data
 - `make logs`: follow the service logs
 - `make break-provider`, `make restore-provider`: start and end an outage of the demo's provider
 - `make investigate ALERT=OrdersFailing SERVICE=checkout SUMMARY="83% of orders are failing"`: run one
-  investigation and print its report. `STARTED_AT` is optional. Needs `make up` first
+  investigation and print its report. `STARTED_AT` is optional. Needs `make up` first. Waits for a
+  running investigation, because only one runs at a time
+- `make report`: print the report about the newest alert, or say why there is none
 - `make record-deploy SERVICE=payments VERSION=1.4.2`: add a deploy to the demo's history
 
 ## Task workflow (required, every task)
@@ -94,8 +96,8 @@ If a task turns out too big or too small for one PR, propose a new split before 
 - The model needs about 6.5 of the GPU's 8 GB, so it can't share it with a model loaded by the
   laptop's own Ollama. Check `ollama ps` when the model is slow or fails to load.
 - Set Ollama's context size explicitly (8,192); it defaults to 4k on this hardware.
-- `docker compose up` does not notice a changed file under `monitoring/`. Recreate the service:
-  `docker --context default compose up -d --force-recreate prometheus`.
+- `docker compose up` does not notice a changed file under `monitoring/`. Recreate the service, such
+  as `docker --context default compose up -d --force-recreate prometheus`.
 - Malformed tool calls from Qwen are an expected failure: retry, then return a gap.
 - Injected worker failures are triggered from the command line only, never through the webhook.
 - Ollama falls back to the CPU silently and still reports healthy; `make up` fails when it does.

@@ -40,7 +40,6 @@ _COMPONENTS_THAT_CAN_FAIL = {
     Category.PROVIDER_OUTAGE: [Component.PROVIDER],
     Category.DATABASE_FAILURE: [Component.DATABASE],
     Category.BAD_DEPLOY: [Component.CHECKOUT, Component.PAYMENTS],
-    Category.SERVICE_DOWN: [Component.CHECKOUT, Component.PAYMENTS],
     Category.TRAFFIC_SPIKE: [Component.CHECKOUT, Component.PAYMENTS],
 }
 _ALLOWED_CAUSES = [
@@ -96,7 +95,7 @@ async def _draw_checked_conclusion(
     if unknown_labels:
         return _without_draft(InconclusiveReason.INVENTED_REFERENCE)
     sources = find_sources(draft, findings)
-    if not is_backed(draft.cause, sources, results):
+    if not is_backed(draft.cause, sources):
         return Conclusion(
             draft=draft, inconclusive_reason=InconclusiveReason.NOT_BACKED_BY_NEEDED_SOURCE
         )

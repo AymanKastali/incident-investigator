@@ -24,7 +24,9 @@ def test_an_empty_database_reaches_the_latest_version(empty_database_url, connec
 
     assert inspect(connection).has_table("evidence")
     assert inspect(connection).has_table("report")
-    assert _version(connection) == "0002"
+    assert inspect(connection).has_table("alert_investigation")
+    assert inspect(connection).has_table("received_alert")
+    assert _version(connection) == "0003"
 
 
 def _insert_evidence(connection):
@@ -32,6 +34,15 @@ def _insert_evidence(connection):
         text(
             "INSERT INTO evidence (investigation_id, tool, arguments, content)"
             " VALUES (:investigation_id, 'list_deploys', '{}', 'kept')"
+        ),
+        {"investigation_id": uuid4()},
+    )
+
+
+def _insert_report(connection):
+    connection.execute(
+        text(
+            "INSERT INTO report (investigation_id, content) VALUES (:investigation_id, '\"kept\"')"
         ),
         {"investigation_id": uuid4()},
     )
@@ -64,12 +75,7 @@ def test_a_second_run_changes_nothing(migrated_database_url, connection):
         )
     )
     _insert_evidence(connection)
-    connection.execute(
-        text(
-            "INSERT INTO report (investigation_id, content) VALUES (:investigation_id, '\"kept\"')"
-        ),
-        {"investigation_id": uuid4()},
-    )
+    _insert_report(connection)
     connection.commit()
 
     migrate(migrated_database_url)
@@ -77,7 +83,7 @@ def test_a_second_run_changes_nothing(migrated_database_url, connection):
     assert connection.scalars(text("SELECT content FROM evidence")).all() == ["kept"]
     assert connection.scalars(text("SELECT thread_id FROM checkpoints")).all() == ["kept"]
     assert connection.scalars(text("SELECT content FROM report")).all() == ["kept"]
-    assert _version(connection) == "0002"
+    assert _version(connection) == "0003"
 
 
 def test_adding_the_report_table_keeps_the_evidence(empty_database_url, connection):
@@ -89,6 +95,19 @@ def test_adding_the_report_table_keeps_the_evidence(empty_database_url, connecti
 
     assert connection.scalars(text("SELECT content FROM evidence")).all() == ["kept"]
     assert inspect(connection).has_table("report")
+
+
+def test_adding_the_alert_tables_keeps_evidence_and_reports(empty_database_url, connection):
+    command.upgrade(_migrations(connection), "0002")
+    _insert_evidence(connection)
+    _insert_report(connection)
+    connection.commit()
+
+    migrate(empty_database_url)
+
+    assert connection.scalars(text("SELECT content FROM evidence")).all() == ["kept"]
+    assert connection.scalars(text("SELECT content FROM report")).all() == ["kept"]
+    assert inspect(connection).has_table("received_alert")
 
 
 @pytest.mark.usefixtures("migrated_database_url")

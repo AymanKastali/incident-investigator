@@ -23,8 +23,8 @@ class Period:
     @classmethod
     def from_arguments(cls, start: datetime, end: datetime | None, now: datetime) -> Period:
         """Build a period that has passed. Without an end it runs until now."""
-        utc_start = _to_utc(start)
-        utc_end = _to_utc(now if end is None else end)
+        utc_start = _to_utc_or_refuse(start)
+        utc_end = _to_utc_or_refuse(now if end is None else end)
         if utc_end > now:
             message = f"end must not be later than now, {format_time(now)}"
             raise RefusedArgumentError(message)
@@ -40,12 +40,21 @@ class Period:
         return f"{format_time(self.start)} to {format_time(self.end)}"
 
 
-def _to_utc(moment: datetime) -> datetime:
+def _to_utc_or_refuse(moment: datetime) -> datetime:
+    try:
+        return to_utc(moment)
+    except ValueError as error:
+        message = f"start and end {error}"
+        raise RefusedArgumentError(message) from error
+
+
+def to_utc(moment: datetime) -> datetime:
+    """Raises ValueError if the time in UTC is outside the years that Python can represent."""
     try:
         return moment.astimezone(UTC)
-    except OverflowError as error:
-        message = "start and end must be in the years 1 to 9999 in UTC"
-        raise RefusedArgumentError(message) from error
+    except OverflowError:
+        message = "must be in the years 1 to 9999 in UTC"
+        raise ValueError(message) from None
 
 
 def format_time(moment: datetime) -> str:

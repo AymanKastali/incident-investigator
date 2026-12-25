@@ -34,7 +34,7 @@ alert -> planner -> logs worker ------------> results
 
 **A possible cause** is a category plus a component. Both lists are fixed here, because task 6 reuses them:
 
-- Categories: `provider_outage`, `bad_deploy`, `database_failure`, `service_down`, `traffic_spike`.
+- Categories: `provider_outage`, `bad_deploy`, `database_failure`, `traffic_spike`.
 - Components: `checkout`, `payments`, `provider`, `database`.
 
 New libraries, checked on 2026-12-24: `langgraph` 1.3.6, `langgraph-checkpoint-postgres` 3.3.0, `langchain-ollama` 1.2.0. `httpx` 0.29.0 and `ollama` 0.6.5 come with them, and are direct dependencies because our code catches their errors.
@@ -43,17 +43,19 @@ New libraries, checked on 2026-12-24: `langgraph` 1.3.6, `langgraph-checkpoint-p
 
 1. **Run its fixed queries**, one after another, and save each result as evidence before any model sees it.
 2. **Logs worker only: ask for more.** The model may choose up to 2 more log searches by service, level and text. The period stays the same.
-3. **Ask for findings.** The model gets the evidence first, then the alert and its question as background that must not be quoted. It returns at most 5 findings, each a statement of at most 200 characters with 1 or 2 citations and a label: `problem`, `normal` or `nothing_found`. **Code keeps only the problems.** The others are not findings and leave no gap; the log counts them.
+3. **Ask for findings.** The model gets the evidence first, then the alert and its question as background that must not be quoted. It returns at most 3 findings, each a statement of at most 200 characters with 1 or 2 citations and a label: `problem`, `normal` or `nothing_found`. **Code keeps only the problems.** The others are not findings and leave no gap; the log counts them.
 4. **Check the citations** and return the result.
 
 | Worker | Fixed queries | Period |
 |---|---|---|
-| Logs | `count_log_events` for both services, then `search_logs` at level `error` for both | Incident |
+| Logs | `count_log_events` for both services, then `search_logs` at level `error` for both | From 2 minutes before the alert to the end of the incident period |
 | Metrics | `get_request_metrics` for both services | Incident |
 | Deploys | `list_deploys` | The 24 hours before the end of the incident period |
 | Provider status | `get_provider_status` | Now, the only thing the tool can answer |
 
 **The incident period** runs from 15 minutes before the alert started to 15 minutes after it, or to now if that is earlier. It is worked out once and saved in the state, so a resumed run asks about the same period.
+
+**The logs worker looks back only 2 minutes** (changed 2026-12-24 with task 7). With 15 minutes, a report about a stopped `payments` blamed a provider outage that had ended 7 minutes before the alert: the event counts have no times, and the search shows the oldest lines. Adding times to the counts did not stop the model from blaming it in the one replay tried. Both alert rules fire within about 90 seconds of the failure, so 2 minutes still cover its start. A rule with a longer `for` needs a longer period. The metrics keep the 15 minutes and show when a problem began. An outage that ended less than 2 minutes before the alert can still be blamed.
 
 ### What a worker returns
 
@@ -217,10 +219,10 @@ All made while writing, for the project owner to check:
 2. **The citation check runs inside each worker**, not as a separate step. Task 8 has to repeat one worker with the reason, which is simple only from inside it.
 3. **A bad citation drops one finding, not the whole answer.** The gap keeps it visible.
 4. **A planner failure stops the run until task 8.** The fallback is that task's work.
-5. **The five categories.** They cover what the demo can show. Adding one later is easy; renaming one after task 13 has scored results is not.
+5. **The categories.** They cover what the demo can show. Adding one later is easy; renaming one after task 13 has scored results is not.
 6. **Missing data is a gap**, found by code from a field that `source-tools` adds. A quiet service gives the same gap as a broken log collector, because the two look alike.
 7. **Gaps have four kinds.** Otherwise task 6 would have to read their wording.
-8. **The limits** (15 minutes each side, 1 minute of silence, 2 searches, 5 findings, 2 citations each, 200 characters per statement, 300 per question, 8 per quote at least, 10,000 of evidence, 2,048 tokens, 10 and 120 seconds) are starting values.
+8. **The limits** (15 minutes each side, 2 minutes of logs before the alert, 1 minute of silence, 2 searches, 3 findings, 2 citations each, 200 characters per statement, 300 per question, 8 per quote at least, 10,000 of evidence, 2,048 tokens, 10 and 120 seconds) are starting values.
 
 ## Departures from best practice
 

@@ -37,3 +37,10 @@ async def save_or_return_first_report(sessions: Sessions, report: Report) -> Rep
         await session.execute(save_unless_present)
         saved = await session.get_one(SavedReport, report.investigation_id)
         return Report.model_validate(saved.content)
+
+
+async def read_report(sessions: Sessions, investigation_id: UUID) -> Report:
+    """Return the stored report. Raises NoResultFound if the investigation has none."""
+    async with sessions() as session:
+        saved = await session.get_one(SavedReport, investigation_id)
+    return Report.model_validate(saved.content)

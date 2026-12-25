@@ -1,6 +1,28 @@
 route:
+  # Alerts about the monitoring itself. The source tools cannot look at it, so an investigation
+  # would find nothing. Grafana shows them.
   receiver: none
+  routes:
+    - receiver: investigator
+      matchers: ['service=~"checkout|payments"']
+      # One group for all of them, because the parts of one system fail together.
+      group_by: []
+      # The default, written down because we rely on it: a stopped payments service fires two alerts
+      # about 15 seconds apart, and they must arrive together.
+      group_wait: 30s
+      # Must be shorter than the "for" of the alert rules. Otherwise an alert can end and fire again
+      # between two checks, looks unchanged, and the new outage is not sent for 4 hours.
+      group_interval: 30s
 
 receivers:
-  # Sends nothing. Task 7 in docs/PROGRESS.md replaces it with the investigator's webhook.
+  # Sends nothing.
   - name: none
+  - name: investigator
+    webhook_configs:
+      - url: http://investigator:8000/alerts
+        send_resolved: false
+        # By default there is no limit, and a request that hangs would block the retry.
+        timeout: 10s
+        http_config:
+          authorization:
+            credentials_file: /run/secrets/webhook_token
