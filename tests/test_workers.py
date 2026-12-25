@@ -45,6 +45,8 @@ FIXED_CALLS = {
     Worker.PROVIDER_STATUS: [("get_provider_status", {})],
 }
 NOTHING_FOUND = '{"findings": []}'
+GOOD_QUOTES = ["did not respond"]
+BAD_QUOTES = ["did not respond", "was not reachable"]
 NO_LINES_OF_EITHER_SERVICE = [
     Gap(kind=GapKind.SOURCE_NOT_CHECKED, text="no lines", service=service)
     for service in ("checkout", "payments")
@@ -234,20 +236,26 @@ async def test_the_schema_lists_only_the_ids_shown(run_worker, source_tools, ses
 
 
 @pytest.mark.parametrize(
-    ("bad_findings", "text"),
+    ("quotes", "kept", "text"),
     [
-        (1, "1 finding was dropped, because a citation in it failed the check"),
-        (2, "2 findings were dropped, because a citation in each failed the check"),
+        (
+            [GOOD_QUOTES, BAD_QUOTES, GOOD_QUOTES],
+            ["Finding 1", "Finding 3"],
+            "1 finding was dropped, because a citation in it failed the check",
+        ),
+        (
+            [BAD_QUOTES, GOOD_QUOTES, BAD_QUOTES],
+            ["Finding 2"],
+            "2 findings were dropped, because a citation in each failed the check",
+        ),
     ],
 )
-async def test_a_bad_citation_drops_only_its_finding(run_worker, ollama, bad_findings, text):
-    good, bad = ["did not respond"], ["did not respond", "was not reachable"]
-    ollama.answer_each_step(findings=_findings(good, *[bad] * bad_findings, good))
+async def test_a_bad_citation_drops_only_its_finding(run_worker, ollama, quotes, kept, text):
+    ollama.answer_each_step(findings=_findings(*quotes))
 
     result = await run_worker(Worker.DEPLOYS)
 
-    statements = [finding.statement for finding in result.findings]
-    assert statements == ["Finding 1", f"Finding {bad_findings + 2}"]
+    assert [finding.statement for finding in result.findings] == kept
     assert result.gaps == [Gap(kind=GapKind.CITATION_REJECTED, text=text)]
 
 
@@ -302,7 +310,7 @@ async def test_no_evidence_means_no_model_call(run_worker, source_tools, ollama,
     ("findings", "reason"),
     [
         (lambda _: "not JSON", "its answer was malformed"),
-        (_findings(*[["did not respond"]] * 6), "its answer was malformed"),
+        (_findings(*[["did not respond"]] * 4), "its answer was malformed"),
         (_findings([]), "its answer was malformed"),
         (_findings(["x" * 201]), "its answer was malformed"),
         (

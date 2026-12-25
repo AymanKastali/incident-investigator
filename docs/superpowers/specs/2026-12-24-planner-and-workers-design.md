@@ -43,7 +43,7 @@ New libraries, checked on 2026-12-24: `langgraph` 1.3.6, `langgraph-checkpoint-p
 
 1. **Run its fixed queries**, one after another, and save each result as evidence before any model sees it.
 2. **Logs worker only: ask for more.** The model may choose up to 2 more log searches by service, level and text. The period stays the same.
-3. **Ask for findings.** The model gets the evidence first, then the alert and its question as background that must not be quoted. It returns at most 5 findings, each a statement of at most 200 characters with 1 or 2 citations and a label: `problem`, `normal` or `nothing_found`. **Code keeps only the problems.** The others are not findings and leave no gap; the log counts them.
+3. **Ask for findings.** The model gets the evidence first, then the alert and its question as background that must not be quoted. It returns at most 3 findings, each a statement of at most 200 characters with 1 or 2 citations and a label: `problem`, `normal` or `nothing_found`. **Code keeps only the problems.** The others are not findings and leave no gap; the log counts them.
 4. **Check the citations** and return the result.
 
 | Worker | Fixed queries | Period |
@@ -222,7 +222,7 @@ All made while writing, for the project owner to check:
 5. **The five categories.** They cover what the demo can show. Adding one later is easy; renaming one after task 13 has scored results is not.
 6. **Missing data is a gap**, found by code from a field that `source-tools` adds. A quiet service gives the same gap as a broken log collector, because the two look alike.
 7. **Gaps have four kinds.** Otherwise task 6 would have to read their wording.
-8. **The limits** (15 minutes each side, 2 minutes of logs before the alert, 1 minute of silence, 2 searches, 5 findings, 2 citations each, 200 characters per statement, 300 per question, 8 per quote at least, 10,000 of evidence, 2,048 tokens, 10 and 120 seconds) are starting values.
+8. **The limits** (15 minutes each side, 2 minutes of logs before the alert, 1 minute of silence, 2 searches, 3 findings, 2 citations each, 200 characters per statement, 300 per question, 8 per quote at least, 10,000 of evidence, 2,048 tokens, 10 and 120 seconds) are starting values.
 
 ## Departures from best practice
 

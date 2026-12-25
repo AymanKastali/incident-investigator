@@ -42,7 +42,8 @@ _LOGS_BEFORE_ALERT = timedelta(minutes=2)
 # A deploy can cause a problem hours later.
 _DEPLOY_HISTORY = timedelta(hours=24)
 _MOST_EXTRA_SEARCHES = 2
-_MOST_FINDINGS = 5
+# The model writes slowly, and its findings take most of the time of an investigation.
+_MOST_FINDINGS = 3
 
 _SEARCH_LOGS = "search_logs"
 
