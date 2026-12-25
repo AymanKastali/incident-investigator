@@ -10,6 +10,9 @@ route:
       # The default, written down because we rely on it: a stopped payments service fires two alerts
       # about 15 seconds apart, and they must arrive together.
       group_wait: 30s
+      # Must be shorter than the "for" of the alert rules. Otherwise an alert can end and fire again
+      # between two checks, looks unchanged, and the new outage is not sent for 4 hours.
+      group_interval: 30s
 
 receivers:
   # Sends nothing.

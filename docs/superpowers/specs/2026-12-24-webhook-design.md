@@ -36,19 +36,21 @@ route:
       matchers: ['service=~"checkout|payments"']
       group_by: []
       group_wait: 30s
+      group_interval: 30s
 ```
 
 | Setting | Why |
 |---|---|
 | `group_by: []` puts every alert of this route in one group | The route covers one system, whose parts fail together. A stopped `payments` fires `OrdersFailing` for checkout and `ServiceDown` for payments. No label they share says so |
 | `group_wait: 30s`, the default, written down because we rely on it | Those two alerts fire about 15 seconds apart, so they arrive together |
+| `group_interval: 30s` instead of 5 minutes (changed 2026-12-25) | Alertmanager compares a group with what it last sent only once per interval. When `payments` stopped twice within 5 minutes, the second outage looked unchanged and was never investigated. An alert needs at least 45 seconds to fire again, so a check now always falls in between |
 | Only checkout and payments | This answers the question that task 3 left open. The source tools cannot look at a monitoring service, so an investigation of one would find nothing. If Loki is down during an outage, the report already shows a gap |
 | `send_resolved: false` | The end of an alert starts nothing |
 | `timeout: 10s` | By default there is none, and a request that hangs would block the retry |
 
-The other intervals stay at their defaults. Alerts for monitoring services still go to the receiver `none`, and are visible in Grafana.
+The repeat interval stays at its default of 4 hours. Alerts for monitoring services still go to the receiver `none`, and are visible in Grafana.
 
-**Delivery.** Alertmanager tries again when the investigator cannot be reached or answers 5xx. After a 4xx it stops, but tries the group again at the next `group_interval`, 5 minutes later.
+**Delivery.** Alertmanager tries again when the investigator cannot be reached or answers 5xx. After a 4xx it stops, but tries the group again at the next `group_interval`, 30 seconds later.
 
 **A failed delivery fires an alert.** Without one, a wrong token would mean that no outage is ever investigated and nobody notices. Prometheus already reads the metric:
 
@@ -56,7 +58,7 @@ The other intervals stay at their defaults. Alerts for monitoring services still
 |---|---|
 | `AlertsNotDelivered`, `service: alertmanager` | A webhook delivery failed for good in the last 10 minutes |
 
-It goes to `none`, because it cannot be delivered either, so it shows in Grafana. If the investigator cannot be reached, it fires after about 5 minutes, when Alertmanager gives up the first delivery.
+It goes to `none`, because it cannot be delivered either, so it shows in Grafana. If the investigator cannot be reached, it fires after about 30 seconds, when Alertmanager gives up the first delivery, because `group_interval` also limits how long one delivery may take. A short restart of the investigator during an alert can therefore fire it. The group is sent again 30 seconds later, so the alert is not lost.
 
 ## The webhook
 
@@ -236,3 +238,22 @@ On 2026-12-24, in throwaway containers with the pinned Alertmanager 0.35.1, Prom
 | The lock, with PostgreSQL 18.7 | The second run waits for the first. A failed or cancelled run releases it |
 
 **Not tried:** the real alerts of the demo, and a restart of PostgreSQL.
+
+## Measured with the demo's real alerts
+
+On 2026-12-25, on the running stack. First, a second outage a few minutes after another was never investigated. The same sequence in two throwaway Alertmanagers, an alert that ends and fires again between two checks:
+
+| `group_interval` | Notifications |
+|---|---|
+| 5 minutes, the default | 1: the second outage was missed |
+| 30 seconds | 2 |
+
+Then with 30 seconds on the running stack, two outages less than 4 minutes apart, each once:
+
+| | `payments` stopped | Provider outage |
+|---|---|---|
+| Alert fired after | 51 s | 53 s |
+| Investigation started after | 1 min 22 s | 1 min 24 s |
+| Report ready after | 2 min 9 s | 2 min 1 s |
+
+Each outage got its own investigation.
