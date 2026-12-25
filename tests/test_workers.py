@@ -28,13 +28,14 @@ ALERT = Alert(
 )
 PERIOD = Period(STARTED_AT - timedelta(minutes=15), STARTED_AT + timedelta(minutes=15))
 INCIDENT = {"start": "2026-12-24T06:00:00.000Z", "end": "2026-12-24T06:30:00.000Z"}
+AROUND_FAILURE = {"start": "2026-12-24T06:13:00.000Z", "end": "2026-12-24T06:30:00.000Z"}
 DAY = {"start": "2026-12-23T06:30:00.000Z", "end": "2026-12-24T06:30:00.000Z"}
 FIXED_CALLS = {
     Worker.LOGS: [
-        ("count_log_events", {"service": "checkout", **INCIDENT}),
-        ("count_log_events", {"service": "payments", **INCIDENT}),
-        ("search_logs", {"service": "checkout", "level": "error", **INCIDENT}),
-        ("search_logs", {"service": "payments", "level": "error", **INCIDENT}),
+        ("count_log_events", {"service": "checkout", **AROUND_FAILURE}),
+        ("count_log_events", {"service": "payments", **AROUND_FAILURE}),
+        ("search_logs", {"service": "checkout", "level": "error", **AROUND_FAILURE}),
+        ("search_logs", {"service": "payments", "level": "error", **AROUND_FAILURE}),
     ],
     Worker.METRICS: [
         ("get_request_metrics", {"service": "checkout", **INCIDENT}),
@@ -52,8 +53,10 @@ NO_LINES_OF_EITHER_SERVICE = [
 
 @pytest.fixture
 def run_worker(source_tools, sessions, ollama):
-    async def run(worker, question="What failed?", sessions=sessions, **model_options):
-        assignment = Assignment(uuid4(), worker, ALERT, PERIOD, question)
+    async def run(
+        worker, question="What failed?", sessions=sessions, period=PERIOD, **model_options
+    ):
+        assignment = Assignment(uuid4(), worker, ALERT, period, question)
         model = ollama.language_model(**model_options)
         return await investigate(assignment, Dependencies(source_tools, sessions, model))
 
@@ -146,6 +149,16 @@ async def test_only_the_logs_worker_asks_for_more(run_worker, ollama, worker):
     assert len(ollama.bodies) == (2 if worker is Worker.LOGS else 1)
 
 
+async def test_an_alert_ahead_of_our_clock_still_has_a_log_period(run_worker, source_tools):
+    five_minutes_before_alert = STARTED_AT - timedelta(minutes=5)
+
+    await run_worker(Worker.LOGS, period=Period(PERIOD.start, five_minutes_before_alert))
+
+    _, arguments = source_tools.calls[0]
+    assert arguments["start"] == "2026-12-24T06:08:00.000Z"
+    assert arguments["end"] == "2026-12-24T06:10:00.000Z"
+
+
 async def test_extra_searches_keep_the_period(run_worker, source_tools, ollama):
     searches = [
         {"service": "payments", "level": "warn", "text": "timeout"},
@@ -156,7 +169,7 @@ async def test_extra_searches_keep_the_period(run_worker, source_tools, ollama):
     result = await run_worker(Worker.LOGS)
 
     assert source_tools.calls[4:] == [
-        ("search_logs", {**search, **INCIDENT}) for search in searches
+        ("search_logs", {**search, **AROUND_FAILURE}) for search in searches
     ]
     assert len(_shown_labels(ollama.bodies[-1])) == 6
     assert result.gaps == []
