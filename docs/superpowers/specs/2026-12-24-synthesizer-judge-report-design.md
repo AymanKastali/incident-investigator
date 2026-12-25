@@ -36,7 +36,7 @@ It gets the findings, each with a label (`F1`, `F2`, ...), its worker and its qu
 | Field | Limit |
 |---|---|
 | Explanation | 300 characters |
-| Cause | One of the 8 pairs below, or `inconclusive` |
+| Cause | One of the 6 pairs below, or `inconclusive` |
 | Supporting findings | 1 to 4 labels, none for `inconclusive` |
 
 **The cause is one choice from a list of allowed pairs**, so an impossible pair cannot be answered. In the saved runs the planner often blamed a provider outage on `payments`.
@@ -45,11 +45,11 @@ It gets the findings, each with a label (`F1`, `F2`, ...), its worker and its qu
 |---|---|
 | `provider_outage` | `provider` |
 | `database_failure` | `database` |
-| `bad_deploy`, `service_down`, `traffic_spike` | `checkout` or `payments` |
+| `bad_deploy`, `traffic_spike` | `checkout` or `payments` |
 
 **It names findings and does not copy quotes.** The quotes passed the check in the worker, and code carries them into the report. The schema lists the labels that exist, and code checks them again. An invented quote is therefore impossible here, and no true one is lost by copying it badly, which happened 9 times in task 5's five measured runs.
 
-Both prompts define each category in one line. Without that, the model called a running service with failing requests `service_down`.
+Both prompts define each category in one line, because the model otherwise used a category for something else. They also say that a stopped or unreadable service is none of the causes and does not show that the provider or the database failed.
 
 ## Judge
 
@@ -59,7 +59,7 @@ It gets the full text of all evidence that the named findings cite, then everyth
 
 - The comparison comes before the verdict in the schema, so that the model compares before it decides.
 - A finding is false if a number, time, order of events or name in it is wrong, or if the evidence does not show what it states. It is not false because it uses other words for the same thing or because another quote would be better.
-- It sees the gaps, because `service_down` means that monitoring could not read the service, and only a gap shows that.
+- It sees the gaps, so that it knows what the evidence does not cover. It is told that a gap never supports a cause.
 - It is told that something before the failures did not necessarily cause them. Without this, one version blamed a harmless deploy.
 - The evidence has the same 10,000-character budget as a worker's prompt. If it does not fit, the draft is not judged and the report is inconclusive, because the judge must never approve what it could not read.
 - An `inconclusive` draft is not judged. It claims nothing. Neither is one that fails rule 1 below.
@@ -74,15 +74,14 @@ It gets the full text of all evidence that the named findings cite, then everyth
 | `bad_deploy` | deploys | logs and metrics |
 | `database_failure` | logs | metrics |
 | `traffic_spike` | metrics | logs |
-| `service_down` | metrics, with a `source_not_checked` gap for the metrics of the same service | never high |
 
 1. If the second column is not met, the report is inconclusive. This is checked **before the judge**, so the reason is always `not_backed_by_needed_source` and no model call is wasted.
 2. **High** needs the third column too, and no `source_not_checked` or `analysis_failed` gap from any source in the category's two columns.
 3. Everything else that the judge accepted is **medium**. There is no "low": a cause that weak is inconclusive.
 
-`service_down` is special. If the metrics of a service are complete, Prometheus could read it all the time and it was not down, whatever the model says. The reverse is not proof: metrics can be incomplete for other reasons, and a stopped service looks the same as broken monitoring. So the gap only allows this cause, the judge still has to accept it, and it is never certain.
+**`service_down` was removed on 2026-12-25.** It could never be high, because a stopped service looks the same as broken monitoring, and `ServiceDown` already names the service. The measurements below are from before that and still mention it.
 
-For this, **a gap gets an optional service**, taken from the query that left it. What `source-tools` sends does not change.
+**A gap has an optional service**, taken from the query that left it. What `source-tools` sends does not change.
 
 `citation_rejected` and `extra_search_failed` do not lower the confidence, because the source itself was read. The report still shows them.
 
@@ -165,9 +164,9 @@ One line per report: outcome, category, component, confidence, reason, and the n
 
 In `make check`, without a GPU, with faked HTTP answers from the model as in task 5.
 
-- **Rules:** every category as inconclusive, medium and, where it exists, high. Each kind of gap on a needed and on another source. `service_down` with no metrics gap, one for the other service and one for the same service. A draft that fails rule 1 is not sent to the judge.
+- **Rules:** every category as inconclusive, medium and high. Each kind of gap on a needed and on another source. A draft that fails rule 1 is not sent to the judge.
 - **Every row of the failure table**, each checking that all findings and gaps are in the report.
-- **Synthesizer:** the schema allows only existing labels and the 8 pairs; an unknown label is refused by code too.
+- **Synthesizer:** the schema allows only existing labels and the 6 pairs; an unknown label is refused by code too.
 - **Judge:** its prompt holds the full evidence of the named findings; one false finding, an unsupported cause and a missing finding each refuse the draft; evidence over the budget is not sent.
 - **Graph:** the synthesizer runs once, after all four workers. An error with a password in either step does not reach the checkpoint tables.
 - **Prompts:** instructions hidden in a finding, a gap or evidence stay in the data part.
@@ -182,7 +181,7 @@ In `make check`, without a GPU, with faked HTTP answers from the model as in tas
 3. Five runs during `make break-provider`. No report names another cause. Record the outcomes, time per run, tokens per call and the largest prompt.
 4. The same with a deploy of `payments` recorded at least 10 minutes before the outage: no report blames the deploy.
 5. With no outage: inconclusive, and nothing in it claims an outage.
-6. With `payments` stopped: `service_down` at medium, or inconclusive. Never high.
+6. With `payments` stopped: inconclusive, and the missing metrics are shown.
 7. During an outage with the provider's status page unreachable, and again with Loki stopped: never high, and the gap is shown.
 8. Ollama stopped after the workers have finished: inconclusive, with all findings.
 9. For one accepted report, every quote is found by hand in the `evidence` table, and the stored JSON matches the printed text.
@@ -285,3 +284,18 @@ Two live investigations of a new outage, with the final code, both named the pro
 A version in between, without the sentence about "before", accepted 11 of the 12 correct drafts, and **blamed a harmless deploy** in 1 of the 38 planted ones. That is why the sentence is there.
 
 **What is left:** two correct causes are still refused because of the words "known issue" in a finding, and a stopped service still ends as inconclusive. Task 9 lets the judge ask for more work. The new instructions were chosen with these same drafts, so other incidents can give other numbers.
+
+## Measured without `service_down`
+
+On 2026-12-25, on the running stack. At most 5 findings per worker in the first two rows, 3 in the last two. All runs but the last had `payments` stopped.
+
+| Run | Draft | Report |
+|---|---|---|
+| 3 runs, old prompts | `provider_outage` in all 3 | Inconclusive: the judge refused all 3 |
+| 1 run, new prompts | `provider_outage` | Inconclusive: refused by the rules in code |
+| 1 run, 3 findings, from a real alert | `provider_outage` | Inconclusive: refused by the judge. 47 seconds |
+| 1 run, 3 findings, a real provider outage from a real alert | `provider_outage` | `provider_outage` at medium. 37 seconds |
+
+Every report with `payments` stopped shows that its metrics are missing. **The model still blames the provider first** when `payments` stops, also with the new prompts, so the judge and the rules in code are what keeps that out of the report.
+
+In the provider outage the logs worker reported nothing, so the report says that the logs show no problem and only the status page supports the cause. The timings are single runs, and too few to say how much the limit of 3 findings saves: earlier runs of the same day took 43 to 62 seconds.

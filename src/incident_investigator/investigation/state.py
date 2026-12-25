@@ -42,7 +42,6 @@ class Category(StrEnum):
     PROVIDER_OUTAGE = "provider_outage"
     BAD_DEPLOY = "bad_deploy"
     DATABASE_FAILURE = "database_failure"
-    SERVICE_DOWN = "service_down"
     TRAFFIC_SPIKE = "traffic_spike"
 
 

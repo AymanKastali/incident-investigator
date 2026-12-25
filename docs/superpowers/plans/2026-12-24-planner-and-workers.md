@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (or superpowers:subagent-driven-development) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. **This repo overrides both skills: no commits before Task 10, and no review before the PR is open.** Load the `clean-code` skill before writing production code.
 
+> **Changed on 2026-12-25, after this plan was carried out:** the category `service_down` was removed. The steps below still show it. The [design](../specs/2026-12-24-planner-and-workers-design.md) says what applies now.
+
 **Goal:** An alert becomes a plan and exactly four worker results, each holding findings whose quotes code has verified, or gaps that say what was not checked.
 
 **Architecture:** A LangGraph graph with one planner node and four fixed worker nodes, checkpointed to PostgreSQL. Workers call `source-tools` over MCP, save every result as evidence, ask the model for findings, and check the citations themselves. No error leaves a worker.

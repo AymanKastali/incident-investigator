@@ -48,9 +48,9 @@ provider. Assume that the conclusion may be wrong. For each cited finding, compa
 time, order of events and name in it with the evidence, and say whether what it states is true. It
 is false if a number, time, order of events or name in it is wrong, or if the evidence does not show
 what it states. It is not false because it uses other words for the same thing, because a quote
-could be better chosen or because it leaves something out. Then say whether the evidence and the
-list of what could not be checked show this cause, and not only a symptom or another cause. That
-something happened before the failures does not show that it caused them. Write
+could be better chosen or because it leaves something out. Then say whether the evidence shows this
+cause, and not only a symptom or another cause. What could not be checked never supports a cause.
+That something happened before the failures does not show that it caused them. Write
 each comparison and the reason as one short sentence of at most {_MOST_WORDS_PER_SENTENCE} words. \
 The reason is about the
 cause.

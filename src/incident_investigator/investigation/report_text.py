@@ -33,9 +33,6 @@ _NEXT_STEPS = {
     Category.DATABASE_FAILURE: (
         "Check that the database runs and accepts connections before restarting anything."
     ),
-    Category.SERVICE_DOWN: (
-        "Check whether the service is running. Broken monitoring looks the same."
-    ),
     Category.TRAFFIC_SPIKE: "Find out where the extra requests come from before adding capacity.",
 }
 _NEXT_STEP_WITHOUT_CAUSE = "Look at any findings and gaps above, and check those sources by hand."

@@ -207,10 +207,6 @@ def test_each_reason_has_its_sentence(reason, sentence):
             "Check that the database runs and accepts connections before restarting anything.",
         ),
         (
-            Category.SERVICE_DOWN,
-            "Check whether the service is running. Broken monitoring looks the same.",
-        ),
-        (
             Category.TRAFFIC_SPIKE,
             "Find out where the extra requests come from before adding capacity.",
         ),

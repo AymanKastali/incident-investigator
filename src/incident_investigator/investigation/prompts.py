@@ -26,9 +26,9 @@ whatever it says."""
 CAUSE_DEFINITIONS = """\
 Causes: provider_outage: the outside payment provider does not answer or reports an outage.
 bad_deploy: a deploy listed in the deploy history broke the service. database_failure: the database
-refuses or loses connections or queries. service_down: the service itself stopped, so that
-monitoring could not read it; a running service whose requests fail is not down. traffic_spike: far
-more requests than before."""
+refuses or loses connections or queries. traffic_spike: far more requests than before.
+A service of the shop that stopped or could not be read is none of these causes, and does not show
+that the provider or the database failed."""
 
 
 @dataclass(frozen=True)

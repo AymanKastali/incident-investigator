@@ -24,8 +24,6 @@ class _SourceRule:
 
     needs_one_of: frozenset[Worker]
     high_needs_all_of: frozenset[Worker]
-    can_be_high: bool = True
-    needs_missing_metrics: bool = False
 
 
 _SOURCE_RULES = {
@@ -45,38 +43,16 @@ _SOURCE_RULES = {
         needs_one_of=frozenset({Worker.METRICS}),
         high_needs_all_of=frozenset({Worker.LOGS}),
     ),
-    # Never high, because a stopped service looks the same as broken monitoring.
-    Category.SERVICE_DOWN: _SourceRule(
-        needs_one_of=frozenset({Worker.METRICS}),
-        high_needs_all_of=frozenset(),
-        can_be_high=False,
-        needs_missing_metrics=True,
-    ),
 }
 
 # With any other kind of gap, the source itself was read.
 _GAPS_THAT_PREVENT_HIGH = frozenset({GapKind.SOURCE_NOT_CHECKED, GapKind.ANALYSIS_FAILED})
 
 
-def is_backed(
-    cause: PossibleCause, sources: AbstractSet[Worker], results: Sequence[WorkerResult]
-) -> bool:
+def is_backed(cause: PossibleCause, sources: AbstractSet[Worker]) -> bool:
     """Tell whether findings from these sources are enough to name the cause at all."""
     rule = _SOURCE_RULES[cause.category]
-    has_needed_source = not rule.needs_one_of.isdisjoint(sources)
-    if rule.needs_missing_metrics:
-        return has_needed_source and _has_missing_metrics(cause.component, results)
-    return has_needed_source
-
-
-def _has_missing_metrics(service: str, results: Sequence[WorkerResult]) -> bool:
-    """Tell whether Prometheus could not always read the service. If it could, it was not down."""
-    return any(
-        gap.kind is GapKind.SOURCE_NOT_CHECKED and gap.service == service
-        for result in results
-        if result.worker is Worker.METRICS
-        for gap in result.gaps
-    )
+    return not rule.needs_one_of.isdisjoint(sources)
 
 
 def confidence_in(
@@ -86,13 +62,13 @@ def confidence_in(
 
     Raises InvalidStateError if they do not back it, because then it must not be named.
     """
-    if not is_backed(cause, sources, results):
+    if not is_backed(cause, sources):
         raise InvalidStateError
     rule = _SOURCE_RULES[cause.category]
     has_all_sources = rule.high_needs_all_of <= sources
     counted_sources = rule.needs_one_of | rule.high_needs_all_of
     was_fully_checked = not _has_gap_that_prevents_high(counted_sources, results)
-    is_high = rule.can_be_high and has_all_sources and was_fully_checked
+    is_high = has_all_sources and was_fully_checked
     return Confidence.HIGH if is_high else Confidence.MEDIUM
 
 

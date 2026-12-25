@@ -98,6 +98,8 @@ An investigation still gets one alert: the one that started first. Its summary a
 
 So the graph, the prompts and the report stay as they are.
 
+A stopped `payments` or `checkout` still starts an investigation, but since 2026-12-25 a stopped service is not a cause the report can name. The alert already names it.
+
 ## Storage
 
 Two new tables, created by Alembic migration `0003`:
@@ -170,7 +172,7 @@ On the running stack:
 2. `make up` on the existing database adds both tables, keeps evidence and reports, and ends with every service healthy. A second run replaces no container. On empty volumes, under another project name, `migrate` and `investigator` also start in the right order.
 3. **`make break-provider` and nothing else:** a stored report, shown by `make report`. Record the time from the outage to the alert, to the start and to the report. Three times, with a restore in between.
 4. In each of those outages exactly one investigation is started.
-5. `payments` stopped: one investigation, with both alerts in it.
+5. `payments` stopped: one investigation, with both alerts in it. The report is inconclusive.
 6. Loki stopped, with no outage: `ServiceDown` fires and starts nothing.
 7. `make investigate` during an automatic run waits, and both end with a report.
 8. The investigator stopped during an outage: `AlertsNotDelivered` fires. After it starts again, the alert arrives and is investigated.

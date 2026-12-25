@@ -34,7 +34,7 @@ alert -> planner -> logs worker ------------> results
 
 **A possible cause** is a category plus a component. Both lists are fixed here, because task 6 reuses them:
 
-- Categories: `provider_outage`, `bad_deploy`, `database_failure`, `service_down`, `traffic_spike`.
+- Categories: `provider_outage`, `bad_deploy`, `database_failure`, `traffic_spike`.
 - Components: `checkout`, `payments`, `provider`, `database`.
 
 New libraries, checked on 2026-12-24: `langgraph` 1.3.6, `langgraph-checkpoint-postgres` 3.3.0, `langchain-ollama` 1.2.0. `httpx` 0.29.0 and `ollama` 0.6.5 come with them, and are direct dependencies because our code catches their errors.
@@ -219,7 +219,7 @@ All made while writing, for the project owner to check:
 2. **The citation check runs inside each worker**, not as a separate step. Task 8 has to repeat one worker with the reason, which is simple only from inside it.
 3. **A bad citation drops one finding, not the whole answer.** The gap keeps it visible.
 4. **A planner failure stops the run until task 8.** The fallback is that task's work.
-5. **The five categories.** They cover what the demo can show. Adding one later is easy; renaming one after task 13 has scored results is not.
+5. **The categories.** They cover what the demo can show. Adding one later is easy; renaming one after task 13 has scored results is not.
 6. **Missing data is a gap**, found by code from a field that `source-tools` adds. A quiet service gives the same gap as a broken log collector, because the two look alike.
 7. **Gaps have four kinds.** Otherwise task 6 would have to read their wording.
 8. **The limits** (15 minutes each side, 2 minutes of logs before the alert, 1 minute of silence, 2 searches, 3 findings, 2 citations each, 200 characters per statement, 300 per question, 8 per quote at least, 10,000 of evidence, 2,048 tokens, 10 and 120 seconds) are starting values.

@@ -180,6 +180,7 @@ Investigation: cd4f588a-fd7c-4810-9733-dde7a7605e63
 - Every finding is in the report, also one that contradicts the cause, and so is everything that could not be checked.
 - Code sets the confidence from the sources behind the cause. High needs at least two sources that were fully checked. No model can raise it.
 - The judge is a model and **misses some wrong details**, mostly in times: in a small trial it called a finding with a wrong duration true 3 times out of 8. Compare a statement with the quote below it before you rely on it.
+- **It does not name a stopped service as the cause**, because that looks the same as broken monitoring. `ServiceDown` names the service. The report should be inconclusive and list what could not be read.
 - Accuracy has not been measured yet.
 
 ## Use another model

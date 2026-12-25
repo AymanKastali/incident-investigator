@@ -128,8 +128,6 @@ async def test_the_schema_allows_only_these_causes_and_labels(draw, ollama):
         "database_failure of database",
         "inconclusive",
         "provider_outage of provider",
-        "service_down of checkout",
-        "service_down of payments",
         "traffic_spike of checkout",
         "traffic_spike of payments",
     ]
